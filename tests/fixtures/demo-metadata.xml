@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetisches $metadata im Aufbau einer IFS-26R1-Report-Projection (nur relevante Teile). -->
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="IfsApp.DemoInvoiceRep" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EnumType Name="ReportSettings"><Member Name="NONE" Value="0"/></EnumType>
+      <EnumType Name="DemoPrintMode"><Member Name="Original" Value="0"/><Member Name="Copy" Value="1"/></EnumType>
+      <EntityType Name="VirtualOrderReport">
+        <Key><PropertyRef Name="Objkey"/></Key>
+        <Property Name="Objkey" Type="Edm.String" MaxLength="50"/>
+        <Property Name="ReportId" Type="Edm.String" MaxLength="4000"/>
+        <Property Name="GlobalCompanyId" Type="Edm.String" MaxLength="4000"/>
+        <Property Name="LangCode" Type="Edm.String" MaxLength="4000"/>
+        <Property Name="ResultKey" Type="Edm.Decimal"/>
+        <Property Name="ReportSetting" Type="IfsApp.DemoInvoiceRep.ReportSettings"/>
+        <Property Name="Parameter1" Type="Edm.String" MaxLength="4000"/>
+        <Property Name="Parameter2" Type="Edm.String" MaxLength="4000"/>
+        <Property Name="ParamInvoiceNo" Type="Edm.String"/>
+        <Property Name="ParamCompany" Type="Edm.String"/>
+        <Property Name="ParamPrintMode" Type="IfsApp.DemoInvoiceRep.DemoPrintMode"/>
+      </EntityType>
+      <ComplexType Name="ReportResult"><Property Name="ResultKey" Type="Edm.Decimal"/><Property Name="ScheduleJobId" Type="Edm.Decimal"/><Property Name="RenderingCompleted" Type="Edm.Boolean"/></ComplexType>
+      <Action Name="VirtualOrderReport_OrderReport" IsBound="true"><Parameter Name="VirtualOrderReport" Type="IfsApp.DemoInvoiceRep.VirtualOrderReport"/><ReturnType Type="IfsApp.DemoInvoiceRep.ReportResult"/></Action>
+      <Action Name="OrderReport"><Parameter Name="ReportAttr" Type="Edm.String"/><ReturnType Type="Edm.Decimal"/></Action>
+      <Function Name="VirtualOrderReport_Default" IsBound="true"><Parameter Name="VirtualOrderReport" Type="Collection(IfsApp.DemoInvoiceRep.VirtualOrderReport)"/><Parameter Name="GlobalCompanyId" Type="Edm.String"/><ReturnType Type="IfsApp.DemoInvoiceRep.VirtualOrderReport"/></Function>
+      <EntityContainer Name="Main">
+        <EntitySet Name="Reference_VirtualOrderReport" EntityType="IfsApp.DemoInvoiceRep.VirtualOrderReport"/>
+        <EntitySet Name="VirtualOrderReports" EntityType="IfsApp.DemoInvoiceRep.VirtualOrderReport"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

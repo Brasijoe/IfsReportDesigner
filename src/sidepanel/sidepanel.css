@@ -1,8 +1,4 @@
-:root { color-scheme: light dark; font: 13px/1.45 system-ui, sans-serif; }
-body { margin: 0; }
-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #8884; }
-h1 { font-size: 15px; margin: 0; }
-h2 { font-size: 13px; margin: 0 0 4px; }
-#status { font-size: 11px; opacity: .7; }
-main { display: grid; gap: 12px; padding: 12px; }
-section { border: 1px solid #8884; border-radius: 6px; padding: 8px 10px; }
+/* Side-Panel-spezifisch; Grundlagen in ../ui/base.css */
+body { min-width: 300px; }
+.params { display: flex; flex-direction: column; gap: 8px; }
+details summary { cursor: pointer; }

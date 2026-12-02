@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "IFS Report Designer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "KI-gestützter Report-Designer für das IFS Cloud External Reports Gateway mit Novacura Flow.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "storage"],
+  "permissions": ["sidePanel", "storage", "declarativeNetRequestWithHostAccess"],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "src/background.js", "type": "module" },
   "side_panel": { "default_path": "src/sidepanel/sidepanel.html" },

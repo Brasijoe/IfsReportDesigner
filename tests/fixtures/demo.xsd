@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetisches Test-Schema (kein IFS-Original). Aufbau wie IFS-Report-Schemas. -->
+<xs:schema targetNamespace="urn:ifsworld-com:demo_invoice_rep" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns="urn:ifsworld-com:demo_invoice_rep" elementFormDefault="qualified">
+  <xs:element name="DEMO_INVOICE_REP_REQUEST">
+    <xs:complexType>
+      <xs:all minOccurs="1" maxOccurs="1">
+        <xs:element name="DEMO_INVOICE_REP_TRANSLATIONS">
+          <xs:complexType>
+            <xs:all>
+              <xs:element name="REPORT_TEXTS">
+                <xs:complexType><xs:all>
+                  <xs:element name="TITLE" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="200"/></xs:restriction></xs:simpleType></xs:element>
+                  <xs:element name="FOOTER_TITLES" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="200"/></xs:restriction></xs:simpleType></xs:element>
+                </xs:all></xs:complexType>
+              </xs:element>
+              <xs:element name="ATTRIBUTE_DISPLAY_TEXTS">
+                <xs:complexType>
+                  <xs:choice minOccurs="0" maxOccurs="4">
+                    <xs:element name="INVOICE_NO" minOccurs="0"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="200"/></xs:restriction></xs:simpleType></xs:element>
+                    <xs:element name="INVOICE_DATE" minOccurs="0"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="200"/></xs:restriction></xs:simpleType></xs:element>
+                    <xs:element name="LINES" minOccurs="0">
+                      <xs:complexType><xs:choice minOccurs="0" maxOccurs="1"><xs:element name="LINE">
+                        <xs:complexType><xs:choice minOccurs="0" maxOccurs="3">
+                          <xs:element name="ITEM" minOccurs="0" type="xs:string"/>
+                          <xs:element name="QTY" minOccurs="0" type="xs:string"/>
+                          <xs:element name="AMOUNT" minOccurs="0" type="xs:string"/>
+                        </xs:choice></xs:complexType>
+                      </xs:element></xs:choice></xs:complexType>
+                    </xs:element>
+                  </xs:choice>
+                </xs:complexType>
+              </xs:element>
+            </xs:all>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="DEMO_INVOICE_REP">
+          <xs:complexType>
+            <xs:all>
+              <xs:element name="INVOICE_NO" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="20"/></xs:restriction></xs:simpleType></xs:element>
+              <xs:element name="INVOICE_DATE" type="xs:dateTime" nillable="true"/>
+              <xs:element name="CUSTOMER" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="100"/></xs:restriction></xs:simpleType></xs:element>
+              <xs:element name="SHOW_NOTE" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="TRUE"/><xs:enumeration value="FALSE"/></xs:restriction></xs:simpleType></xs:element>
+              <xs:element name="TOTAL" type="xs:float" nillable="true"/>
+              <xs:element name="LINES">
+                <xs:complexType>
+                  <xs:sequence minOccurs="0" maxOccurs="unbounded">
+                    <xs:element name="LINE">
+                      <xs:complexType><xs:all>
+                        <xs:element name="ITEM" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="50"/></xs:restriction></xs:simpleType></xs:element>
+                        <xs:element name="QTY" type="xs:float" nillable="true"/>
+                        <xs:element name="AMOUNT" type="xs:float" nillable="true"/>
+                      </xs:all></xs:complexType>
+                    </xs:element>
+                  </xs:sequence>
+                </xs:complexType>
+              </xs:element>
+            </xs:all>
+          </xs:complexType>
+        </xs:element>
+      </xs:all>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Report Designer – Vorschau</title>
+  <link rel="stylesheet" href="../ui/base.css">
+  <link rel="stylesheet" href="render.css">
+  <link rel="stylesheet" href="designer.css">
+</head>
+<body>
+  <header class="app-head">
+    <div class="logo">R</div>
+    <div class="grow">
+      <h1 id="d-title">Report Designer</h1>
+      <div class="small muted" id="d-sub">Noch kein Report gewählt. Im Side Panel Report und Layout wählen.</div>
+    </div>
+    <span id="d-source" class="pill">–</span>
+  </header>
+
+  <div class="toolbar" id="toolbar">
+    <div class="seg" role="radiogroup" aria-label="Daten">
+      <button data-data="ifs" class="on" title="Daten so, wie IFS sie liefert">IFS-Daten</button>
+      <button data-data="mixed" title="IFS-Daten, leere Listen mit Beispielzeilen aus dem Schema gefüllt">+ Beispielzeilen</button>
+      <button data-data="sample" title="Nur Beispieldaten aus dem Schema (.xsd)">Nur Beispiel</button>
+    </div>
+    <label class="tb-field">Zeilen <input type="number" id="t-rows" min="1" max="20" value="3"></label>
+    <div class="seg" role="radiogroup" aria-label="Bedingungen">
+      <button data-cond="apply" class="on" title="Bedingte Sichtbarkeit wie in IFS">Bedingungen anwenden</button>
+      <button data-cond="show" title="Ausgeblendete Elemente schraffiert zeigen">Ausgeblendete zeigen</button>
+    </div>
+    <div class="seg" role="radiogroup" aria-label="Seite">
+      <button data-page="first" class="on">Erste Seite</button>
+      <button data-page="repeating">Folgeseite</button>
+    </div>
+    <label class="tb-field">Format <input type="text" id="t-locale" value="en-US" list="locales" size="6"></label>
+    <datalist id="locales"><option>en-US</option><option>en-GB</option><option>de-DE</option><option>sv-SE</option></datalist>
+    <span class="grow"></span>
+    <div class="seg" role="radiogroup" aria-label="Ansicht">
+      <button data-view="both" class="on">Nebeneinander</button>
+      <button data-view="html">HTML</button>
+      <button data-view="pdf">PDF</button>
+    </div>
+    <label class="tb-field">Zoom <input type="range" id="t-zoom" min="40" max="150" value="80"></label>
+  </div>
+
+  <div id="d-msg" class="d-msg"></div>
+
+  <main class="workspace view-both" id="workspace">
+    <section class="pane" id="pane-html">
+      <div class="pane-head"><h2>HTML-Vorschau</h2><span class="small muted" id="html-info"></span></div>
+      <div class="pane-body paper-bg"><div id="paper" class="rd-inspect"></div></div>
+    </section>
+    <section class="pane" id="pane-pdf">
+      <div class="pane-head"><h2>IFS-PDF</h2><span class="small muted" id="pdf-info"></span><a id="pdf-open" class="small" target="_blank" hidden>in neuem Tab</a></div>
+      <div class="pane-body"><iframe id="pdf-frame" title="PDF aus IFS"></iframe><div id="pdf-empty" class="empty">Kein PDF. Im Side Panel „IFS-PDF holen“ anhaken und Daten holen.</div></div>
+    </section>
+    <aside class="pane side" id="pane-side">
+      <nav class="tabs">
+        <button data-tab="inspect" class="on">Element</button>
+        <button data-tab="notes">Hinweise</button>
+        <button data-tab="fields">Felder</button>
+        <button data-tab="xml">XML</button>
+      </nav>
+      <div class="tab-body" data-tab-body="inspect"><div id="inspect" class="small muted">Ein Element in der Vorschau anklicken: Datenbindung (XPath), Wert, Bedingung und Eigenschaften erscheinen hier.</div></div>
+      <div class="tab-body" data-tab-body="notes" hidden><div id="notes"></div></div>
+      <div class="tab-body" data-tab-body="fields" hidden><input type="text" id="fields-filter" placeholder="Filtern …"><div id="fields"></div></div>
+      <div class="tab-body" data-tab-body="xml" hidden><div class="actions small"><span class="muted" id="xml-info"></span></div><pre id="xml" class="xml"></pre></div>
+    </aside>
+  </main>
+  <script type="module" src="designer.js"></script>
+</body>
+</html>
