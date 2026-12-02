@@ -17,6 +17,8 @@ Inoffizielles Add-on: Browser-Extension (Chrome/Edge, Manifest V3, Side Panel), 
 
 Noch kein Bearbeiten, keine KI, kein Flow.
 
+ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/artifact/EnjxpjUwSo7kTRd5MdVArA)
+
 ## Entwicklung
 
 `chrome://extensions` → Entwicklermodus → „Entpackte Erweiterung laden“ → diesen Ordner wählen. Icon klicken öffnet das Side Panel.
