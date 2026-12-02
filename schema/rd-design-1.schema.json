@@ -1,0 +1,903 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Brasijoe/IfsReportDesigner/schema/rd-design-1.json",
+  "title": "IFS Report Designer – Design (rd-design/1)",
+  "type": "object",
+  "required": [
+    "format",
+    "report",
+    "page",
+    "pages",
+    "areas",
+    "body"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "rd-design/1"
+    },
+    "report": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "description": "Herkunft (Layout, Schema, Importzeitpunkt).",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "string",
+          "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+        },
+        "height": {
+          "type": "string",
+          "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+        },
+        "margin": {
+          "type": "object",
+          "properties": {
+            "top": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "right": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "bottom": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "left": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "fontFamily": {
+          "type": "string"
+        },
+        "fontSize": {
+          "type": "string",
+          "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+        }
+      }
+    },
+    "pages": {
+      "type": "object",
+      "description": "Seitentypen (first, repeating, …) mit der Reihenfolge ihrer Bereiche; \"page-body\" = Fließbereich.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "areas": {
+      "type": "object",
+      "description": "Kopf-/Fußbereiche mit absolut positionierten Elementen.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "height": {
+            "type": "string",
+            "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+          },
+          "elements": {
+            "$ref": "#/$defs/elements"
+          }
+        },
+        "required": [
+          "elements"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "body": {
+      "type": "object",
+      "properties": {
+        "elements": {
+          "$ref": "#/$defs/elements"
+        }
+      },
+      "required": [
+        "elements"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "elements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/element"
+      }
+    },
+    "element": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "$ref": "#/$defs/image"
+        },
+        {
+          "$ref": "#/$defs/line"
+        },
+        {
+          "$ref": "#/$defs/box"
+        },
+        {
+          "$ref": "#/$defs/table"
+        },
+        {
+          "$ref": "#/$defs/unknown"
+        }
+      ],
+      "discriminator": "type"
+    },
+    "format": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "number"
+            },
+            "groupSize": {
+              "type": "string"
+            },
+            "minInt": {
+              "type": "string"
+            },
+            "minFrac": {
+              "type": "string"
+            },
+            "maxFrac": {
+              "type": "string"
+            },
+            "negNumFormat": {
+              "type": "string"
+            },
+            "negSign": {
+              "type": "string"
+            },
+            "groupSymbol": {
+              "type": "string"
+            },
+            "decimalSymbol": {
+              "type": "string"
+            },
+            "currency": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "datetime"
+            },
+            "dateFormat": {
+              "type": "string"
+            },
+            "timeFormat": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "discriminator": "type"
+    },
+    "text": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][\\w-]*$"
+        },
+        "box": {
+          "type": "object",
+          "description": "Position und Größe. In Kopf/Fuß und Rahmen absolut, im Fließbereich: left = Einzug.",
+          "properties": {
+            "left": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "top": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "width": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "height": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr",
+          "description": "Bedingung: nur sichtbar, wenn wahr."
+        },
+        "visibleRule": {
+          "$ref": "#/$defs/visibleRule"
+        },
+        "xpathVisible": {
+          "type": "string",
+          "description": "Nicht umgesetzte XPath-Bedingung aus dem Import."
+        },
+        "note": {
+          "type": "string"
+        },
+        "type": {
+          "const": "text"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "rd-expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ausdruck; fester Text als Literal: 'Text'."
+        },
+        "xpath": {
+          "type": "string",
+          "description": "Nicht umgesetzter XPath-Wert aus dem Import."
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        },
+        "rule": {
+          "$ref": "#/$defs/rule"
+        }
+      }
+    },
+    "cond": {
+      "type": "object",
+      "required": [
+        "field",
+        "op"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "empty",
+            "notEmpty",
+            "eq",
+            "ne",
+            "gt",
+            "lt",
+            "contains",
+            "starts"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "visibleRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Einfache Sichtbarkeitsbedingung; visibleIf wird daraus erzeugt.",
+      "properties": {
+        "match": {
+          "enum": [
+            "all",
+            "any"
+          ]
+        },
+        "when": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cond"
+          }
+        }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": [
+        "t"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "t": {
+          "enum": [
+            "field",
+            "text"
+          ]
+        },
+        "v": {
+          "type": "string"
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "Wert-Assistent: Regeln (erste zutreffende gewinnt) oder Zusammensetzen. value wird daraus erzeugt.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "cases",
+            "join"
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "match": {
+                "enum": [
+                  "all",
+                  "any"
+                ]
+              },
+              "when": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/cond"
+                }
+              },
+              "then": {
+                "$ref": "#/$defs/part"
+              }
+            }
+          }
+        },
+        "else": {
+          "$ref": "#/$defs/part"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          }
+        },
+        "sep": {
+          "type": "string"
+        },
+        "skipEmpty": {
+          "type": "boolean"
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][\\w-]*$"
+        },
+        "box": {
+          "type": "object",
+          "description": "Position und Größe. In Kopf/Fuß und Rahmen absolut, im Fließbereich: left = Einzug.",
+          "properties": {
+            "left": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "top": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "width": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "height": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr",
+          "description": "Bedingung: nur sichtbar, wenn wahr."
+        },
+        "visibleRule": {
+          "$ref": "#/$defs/visibleRule"
+        },
+        "xpathVisible": {
+          "type": "string",
+          "description": "Nicht umgesetzte XPath-Bedingung aus dem Import."
+        },
+        "note": {
+          "type": "string"
+        },
+        "type": {
+          "const": "image"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "rd-expr"
+          },
+          "description": "Ausdrücke für den Bildnamen, der erste gefundene zählt."
+        },
+        "file": {
+          "type": "string",
+          "description": "Fester Bildname (IFS Report Logos/Images)."
+        },
+        "fromDatabase": {
+          "type": "boolean"
+        },
+        "bind": {
+          "type": "string"
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][\\w-]*$"
+        },
+        "box": {
+          "type": "object",
+          "description": "Position und Größe. In Kopf/Fuß und Rahmen absolut, im Fließbereich: left = Einzug.",
+          "properties": {
+            "left": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "top": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "width": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "height": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr",
+          "description": "Bedingung: nur sichtbar, wenn wahr."
+        },
+        "visibleRule": {
+          "$ref": "#/$defs/visibleRule"
+        },
+        "xpathVisible": {
+          "type": "string",
+          "description": "Nicht umgesetzte XPath-Bedingung aus dem Import."
+        },
+        "note": {
+          "type": "string"
+        },
+        "type": {
+          "const": "line"
+        }
+      }
+    },
+    "box": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "elements"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][\\w-]*$"
+        },
+        "box": {
+          "type": "object",
+          "description": "Position und Größe. In Kopf/Fuß und Rahmen absolut, im Fließbereich: left = Einzug.",
+          "properties": {
+            "left": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "top": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "width": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "height": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr",
+          "description": "Bedingung: nur sichtbar, wenn wahr."
+        },
+        "visibleRule": {
+          "$ref": "#/$defs/visibleRule"
+        },
+        "xpathVisible": {
+          "type": "string",
+          "description": "Nicht umgesetzte XPath-Bedingung aus dem Import."
+        },
+        "note": {
+          "type": "string"
+        },
+        "type": {
+          "const": "box"
+        },
+        "elements": {
+          "$ref": "#/$defs/elements"
+        }
+      }
+    },
+    "unknown": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "tag"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][\\w-]*$"
+        },
+        "type": {
+          "const": "unknown"
+        },
+        "tag": {
+          "type": "string"
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "span": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr"
+        },
+        "xpathVisible": {
+          "type": "string"
+        },
+        "elements": {
+          "$ref": "#/$defs/elements"
+        },
+        "value": {
+          "type": "string",
+          "format": "rd-expr"
+        },
+        "xpath": {
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/format"
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "required": [
+        "cells"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "type": "string",
+          "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr"
+        },
+        "xpathVisible": {
+          "type": "string"
+        },
+        "pageBreak": {
+          "type": "boolean"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cell"
+          }
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "rows"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][\\w-]*$"
+        },
+        "box": {
+          "type": "object",
+          "description": "Position und Größe. In Kopf/Fuß und Rahmen absolut, im Fließbereich: left = Einzug.",
+          "properties": {
+            "left": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "top": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "width": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            },
+            "height": {
+              "type": "string",
+              "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "style": {
+          "type": "object",
+          "description": "CSS-Eigenschaften in camelCase (fontSize, fontWeight, color, textAlign, borderTop, paddingLeft, …).",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-zA-Z]*$"
+          }
+        },
+        "visibleIf": {
+          "type": "string",
+          "format": "rd-expr",
+          "description": "Bedingung: nur sichtbar, wenn wahr."
+        },
+        "visibleRule": {
+          "$ref": "#/$defs/visibleRule"
+        },
+        "xpathVisible": {
+          "type": "string",
+          "description": "Nicht umgesetzte XPath-Bedingung aus dem Import."
+        },
+        "note": {
+          "type": "string"
+        },
+        "type": {
+          "const": "table"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d*\\.?\\d+(cm|mm|in|pt|px|pc|em|%)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "repeat": {
+          "type": "object",
+          "required": [
+            "as"
+          ],
+          "additionalProperties": false,
+          "description": "Wiederholt die Zeilen für jedes Element der Liste; die Zeile heißt im Ausdruck wie \"as\".",
+          "properties": {
+            "source": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "rd-expr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "as": {
+              "type": "string",
+              "pattern": "^[A-Za-z_]\\w*$"
+            },
+            "xpath": {
+              "type": "string"
+            }
+          }
+        },
+        "header": {
+          "type": "object",
+          "required": [
+            "rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rows": {
+              "$ref": "#/$defs/rows"
+            },
+            "visibleIf": {
+              "type": "string",
+              "format": "rd-expr"
+            },
+            "xpathVisible": {
+              "type": "string"
+            }
+          }
+        },
+        "rows": {
+          "$ref": "#/$defs/rows"
+        },
+        "footer": {
+          "type": "object",
+          "required": [
+            "rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "rows": {
+              "$ref": "#/$defs/rows"
+            }
+          }
+        },
+        "showWhenEmpty": {
+          "type": "boolean"
+        },
+        "showFooterWhenEmpty": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

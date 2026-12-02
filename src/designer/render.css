@@ -1,0 +1,58 @@
+/* Darstellung des gerenderten Layouts (Papier-Ansicht). */
+.rd-page {
+  position: relative;
+  box-sizing: border-box;
+  background: #fff;
+  color: #000;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 2px 16px rgba(0, 0, 0, .18);
+  margin: 0 auto;
+  line-height: 1.15;
+  /* Seitenhöhe als gestrichelte Hilfslinie (Vorschau ohne echten Seitenumbruch) */
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--rd-page-h) - 1px), #e2483d55 calc(var(--rd-page-h) - 1px), #e2483d55 var(--rd-page-h));
+}
+.rd-static { flex: none; }
+.rd-body { flex: 1 0 auto; }
+.rd-foot { margin-top: auto; }
+.rd-text { box-sizing: border-box; overflow-wrap: anywhere; white-space: pre-line; }
+.rd-text[style*="nowrap"] { white-space: nowrap; }
+.rd-table { border-collapse: collapse; table-layout: fixed; }
+.rd-table td { padding: 0 1pt; vertical-align: top; overflow: hidden; }
+.rd-table-wrap { box-sizing: border-box; }
+.rd-graphic { box-sizing: border-box; border: 1px dashed #9ea7b4; color: #465466; font: 9px/1.2 Roboto, Arial, sans-serif; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #f4f6fa; }
+.rd-line { box-sizing: border-box; }
+.rd-break { border-bottom: 1px dashed #e2483d !important; }
+.rd-hidden { opacity: .35; background-image: repeating-linear-gradient(45deg, transparent 0 4px, #fd6e1522 4px 8px); }
+.rd-empty-table, .rd-unknown { font: 10px Roboto, Arial, sans-serif; color: #465466; border: 1px dashed #bed7ff; padding: 2px 6px; margin: 2px 0; background: #f4f8ff; }
+.rd-inspect [data-rd-id]:hover { outline: 1px solid #0c65f4; outline-offset: -1px; cursor: pointer; }
+.rd-inspect .rd-selected { outline: 2px solid #0c65f4 !important; outline-offset: -1px; background-color: #bed7ff55; }
+.rd-inspect .rd-text.rd-empty { min-height: .9em; min-width: .6em; }
+.rd-graphic.rd-graphic-loaded { border: 0; background: none; display: block; }
+.rd-img { width: 100%; height: 100%; object-fit: contain; object-position: left top; display: block; }
+
+/* Editor */
+.rd-edit [data-rd-abs] { cursor: move; }
+.rd-edit .rd-selected[data-rd-abs] { z-index: 5; }
+.rd-handle { position: absolute; right: -4px; bottom: -4px; width: 9px; height: 9px; background: #0c65f4; border: 1px solid #fff; cursor: nwse-resize; z-index: 6; }
+.rd-edit .rd-static { outline: 1px dashed #bed7ff; }
+.rd-edit .rd-text.rd-empty { background: #fd6e1514; }
+.rd-guide { position: absolute; pointer-events: none; z-index: 20; background: #e2483d; }
+.rd-guide-x { width: 1px; margin-left: -0.5px; }
+.rd-guide-y { height: 1px; margin-top: -0.5px; }
+.rd-gap { position: absolute; pointer-events: none; z-index: 20; display: flex; align-items: center; justify-content: center; }
+.rd-gap-x { height: 0; border-top: 1px solid #fd6e15; }
+.rd-gap-y { width: 0; border-left: 1px solid #fd6e15; }
+.rd-gap span { background: #fd6e15; color: #fff; font: 600 9px/1 Roboto, Arial, sans-serif; padding: 2px 3px; border-radius: 3px; white-space: nowrap; transform: translateY(-50%); }
+.rd-gap-y span { transform: translateX(-50%); }
+.rd-edit .rd-ph { text-decoration: underline dotted #fd6e15; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
+.rd-drop-ghost { position: absolute; pointer-events: none; z-index: 19; border: 1.5px dashed #0C65F4; background: #0C65F41a; box-sizing: border-box; }
+.rd-drop-line { position: absolute; pointer-events: none; z-index: 21; background: #0C65F4; }
+.rd-drop-line::before, .rd-drop-line::after { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #0C65F4; }
+.rd-drop-line.h { height: 3px; margin-top: -1.5px; }
+.rd-drop-line.h::before { left: -4px; top: -2px; } .rd-drop-line.h::after { right: -4px; top: -2px; }
+.rd-drop-line.v { width: 3px; margin-left: -1.5px; }
+.rd-drop-line.v::before { top: -4px; left: -2px; } .rd-drop-line.v::after { bottom: -4px; left: -2px; }
+.rd-drop-cell { outline: 2px solid #0C65F4 !important; outline-offset: -2px; background: #0C65F414 !important; }
+.rd-drop-moved { outline: 1px dashed #fd6e15; }
+.rd-editing { outline: 2px solid #0C65F4 !important; background: #fff; cursor: text !important; white-space: pre-wrap; min-width: 1cm; z-index: 25; }

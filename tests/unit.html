@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="/src/designer/render.css"></head>
+<body>
+<script type="module">
+  // Mini-Testlauf im echten Browser (DOMParser, XPath, Intl wie in Chrome).
+  const tests = [];
+  window.test = (name, fn) => tests.push({ name, fn });
+  window.eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m || 'eq'}: erwartet ${JSON.stringify(b)}, bekommen ${JSON.stringify(a)}`); };
+  window.ok = (v, m) => { if (!v) throw new Error(m || 'erwartet wahr'); };
+  const files = new URLSearchParams(location.search).get('files').split(',');
+  for (const f of files) await import('/tests/unit/' + f);
+  const results = [];
+  for (const t of tests) {
+    try { await t.fn(); results.push({ name: t.name, ok: true }); }
+    catch (e) { results.push({ name: t.name, ok: false, error: e.message + '\n' + (e.stack || '').split('\n').slice(1, 3).join('\n') }); }
+  }
+  window.__results = results;
+</script>
+</body></html>

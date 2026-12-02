@@ -3,3 +3,4 @@ dist/
 *.har
 *.zip
 .DS_Store
+tests/output/

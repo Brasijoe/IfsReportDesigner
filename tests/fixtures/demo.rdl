@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetisches Test-Layout (kein IFS-Original) im Aufbau eines IFS-.rdl -->
+<report-layout>
+  <properties><font-family>Arial</font-family><font-size>10pt</font-size><height>29.7cm</height><width>21cm</width>
+    <margin-top>1cm</margin-top><margin-bottom>1cm</margin-bottom><margin-left>1.5cm</margin-left><margin-right>1cm</margin-right>
+    <report-id>DEMO_INVOICE_REP</report-id><report-title>Portrait</report-title><schema>DemoInvoiceRep.xsd</schema></properties>
+  <static-area>
+    <properties><height>4cm</height><id>first-page-head</id></properties>
+    <external-graphic><properties><height>1.5cm</height><width>3cm</width><left>0cm</left><top>0cm</top><src>demo/logo.gif</src></properties></external-graphic>
+    <text-field><properties><font-size>16pt</font-size><font-weight>bold</font-weight><left>10cm</left><top>0cm</top><width>8cm</width><height>0.8cm</height></properties>
+      <data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:REPORT_TEXTS/tns:TITLE</data></text-field>
+    <text-field><properties><font-size>8pt</font-size><left>10cm</left><top>1cm</top><width>4cm</width></properties>
+      <data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:ATTRIBUTE_DISPLAY_TEXTS/tns:INVOICE_NO</data></text-field>
+    <text-field><properties><left>10cm</left><top>1.4cm</top><width>4cm</width></properties>
+      <data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO</data></text-field>
+    <text-field><properties><font-size>8pt</font-size><left>14cm</left><top>1cm</top><width>4cm</width></properties>
+      <data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:ATTRIBUTE_DISPLAY_TEXTS/tns:INVOICE_DATE</data></text-field>
+    <text-field><properties><left>14cm</left><top>1.4cm</top><width>4cm</width></properties>
+      <data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_DATE</data>
+      <datetime-format><date-format>short</date-format><time-format>none</time-format></datetime-format></text-field>
+    <text-field><properties><left>0cm</left><top>2.5cm</top><width>8cm</width></properties>
+      <data>concat('Customer: ', tns:DEMO_INVOICE_REP/tns:CUSTOMER)</data></text-field>
+    <text-field><properties><left>0cm</left><top>3cm</top><width>8cm</width></properties>
+      <conditions><visible>tns:DEMO_INVOICE_REP/tns:SHOW_NOTE = 'TRUE'</visible></conditions>
+      <data>'Hidden note'</data></text-field>
+    <line-horizontal><properties><border-top-style>solid</border-top-style><border-top-width>0.5pt</border-top-width><left>0cm</left><top>3.8cm</top><width>18.5cm</width></properties></line-horizontal>
+  </static-area>
+  <static-area>
+    <properties><height>2cm</height><id>repeat-page-head</id></properties>
+    <text-field><properties><left>0cm</left><top>0cm</top><width>8cm</width></properties><data>concat('Invoice ', /tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO)</data></text-field>
+  </static-area>
+  <static-area>
+    <properties><height>1.5cm</height><id>repeat-page-foot</id></properties>
+    <container><properties><left>0cm</left><top>0cm</top><width>18cm</width><height>1cm</height><font-size>7pt</font-size></properties>
+      <table><properties><left>0cm</left><top>0cm</top><table-layout>fixed</table-layout></properties>
+        <table-column><properties><width>6cm</width></properties></table-column><table-column><properties><width>6cm</width></properties></table-column><table-column><properties><width>6cm</width></properties></table-column>
+        <table-body><table-row>
+          <table-cell><text-field><properties><left>0cm</left><top>0pt</top></properties><data>vldtstr:strCase(0,/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:REPORT_TEXTS/tns:FOOTER_TITLES)</data></text-field></table-cell>
+          <table-cell><text-field><properties><left>0cm</left><top>0pt</top></properties><data>vldtstr:strCase(1,/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:REPORT_TEXTS/tns:FOOTER_TITLES)</data></text-field></table-cell>
+          <table-cell><properties><text-align>right</text-align></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>concat('Page ', vldtstr:pageNumber(), ' (', vldtstr:totalPages(), ')')</data></text-field></table-cell>
+        </table-row></table-body>
+      </table>
+    </container>
+  </static-area>
+  <page-body>
+    <table>
+      <properties><left>0cm</left><top>0cm</top><table-layout>fixed</table-layout><show-table-when-empty>false</show-table-when-empty></properties>
+      <table-column><properties><width>10cm</width></properties></table-column>
+      <table-column><properties><width>3cm</width></properties></table-column>
+      <table-column><properties><width>5.5cm</width></properties></table-column>
+      <table-header>
+        <table-row><properties><font-weight>bold</font-weight></properties>
+          <table-cell><properties><border-bottom-style>solid</border-bottom-style></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:ATTRIBUTE_DISPLAY_TEXTS/tns:LINES/tns:LINE/tns:ITEM</data></text-field></table-cell>
+          <table-cell><properties><border-bottom-style>solid</border-bottom-style><text-align>right</text-align></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:ATTRIBUTE_DISPLAY_TEXTS/tns:LINES/tns:LINE/tns:QTY</data></text-field></table-cell>
+          <table-cell><properties><border-bottom-style>solid</border-bottom-style><text-align>right</text-align></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:ATTRIBUTE_DISPLAY_TEXTS/tns:LINES/tns:LINE/tns:AMOUNT</data></text-field></table-cell>
+        </table-row>
+      </table-header>
+      <table-body>
+        <data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:LINES/tns:LINE</data>
+        <table-row>
+          <table-cell><data>tns:ITEM</data><text-field><properties><left>0cm</left><top>0pt</top></properties><data>tns:ITEM</data></text-field></table-cell>
+          <table-cell><properties><text-align>right</text-align></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>tns:QTY</data></text-field>
+            <number-format><group-size>3</group-size><min-int>1</min-int><min-frac>-1</min-frac><max-frac>-1</max-frac><neg-num-format>-1.1</neg-num-format><neg-sign>#BASEONLOCALE#</neg-sign><group-symbol>#BASEONLOCALE#</group-symbol><decimal-symbol>#BASEONLOCALE#</decimal-symbol></number-format></table-cell>
+          <table-cell><properties><text-align>right</text-align></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>tns:AMOUNT</data></text-field>
+            <number-format><group-size>3</group-size><min-int>1</min-int><min-frac>2</min-frac><max-frac>2</max-frac><neg-num-format>(1.1)</neg-num-format><neg-sign>#BASEONLOCALE#</neg-sign><group-symbol>#BASEONLOCALE#</group-symbol><decimal-symbol>#BASEONLOCALE#</decimal-symbol><currency>true</currency></number-format></table-cell>
+        </table-row>
+      </table-body>
+    </table>
+    <table>
+      <properties><left>10cm</left><top>0cm</top><table-layout>fixed</table-layout></properties>
+      <table-column><properties><width>4cm</width></properties></table-column>
+      <table-column><properties><width>4.5cm</width></properties></table-column>
+      <table-body><table-row>
+        <table-cell><properties><font-weight>bold</font-weight></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>'Total:'</data></text-field></table-cell>
+        <table-cell><properties><text-align>right</text-align><font-weight>bold</font-weight></properties><text-field><properties><left>0cm</left><top>0pt</top></properties><data>/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:TOTAL</data></text-field>
+          <number-format><group-size>3</group-size><min-int>1</min-int><min-frac>2</min-frac><max-frac>2</max-frac><neg-num-format>(1.1)</neg-num-format><neg-sign>#BASEONLOCALE#</neg-sign><group-symbol>#BASEONLOCALE#</group-symbol><decimal-symbol>#BASEONLOCALE#</decimal-symbol></number-format></table-cell>
+      </table-row></table-body>
+    </table>
+  </page-body>
+  <page><properties><page-type>first</page-type></properties>
+    <reference><properties><id>first-page-head</id></properties></reference><reference><properties><id>page-body</id></properties></reference><reference><properties><id>repeat-page-foot</id></properties></reference></page>
+  <page><properties><page-type>repeating</page-type></properties>
+    <reference><properties><id>repeat-page-head</id></properties></reference><reference><properties><id>page-body</id></properties></reference><reference><properties><id>repeat-page-foot</id></properties></reference></page>
+</report-layout>
