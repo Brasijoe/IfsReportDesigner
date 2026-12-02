@@ -26,7 +26,7 @@ export function readProps(el) {
   return out;
 }
 
-function len(v) {
+export function len(v) {
   if (v === undefined || v === null || v === '') return null;
   const s = String(v).trim();
   if (!UNIT.test(s)) return null;
@@ -34,7 +34,7 @@ function len(v) {
   return /[a-z%]$/.test(s) ? s : s + 'pt';
 }
 
-function readNumberFormat(el) {
+export function readNumberFormat(el) {
   const nf = el && kid(el, 'number-format');
   if (!nf) return null;
   const v = (n) => text(nf, n);
@@ -45,7 +45,7 @@ function readNumberFormat(el) {
   };
 }
 
-function readDateFormat(el) {
+export function readDateFormat(el) {
   const df = el && kid(el, 'datetime-format');
   if (!df) return null;
   return { dateFormat: text(df, 'date-format'), timeFormat: text(df, 'time-format') };

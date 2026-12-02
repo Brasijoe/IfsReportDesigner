@@ -37,6 +37,19 @@ ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/ar
 
 Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Logos aus IFS „Report Logos/Images“, Bilder aus der Media Library nur als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.
 
+## Schritt 2: Bearbeiten (Stand 0.3)
+
+Der Designer arbeitet jetzt mit einem **eigenen Design-Modell als JSON** (`rd-design/1`, [docs/design-format.md](docs/design-format.md), Schema: [schema/rd-design-1.schema.json](schema/rd-design-1.schema.json)). Die .rdl bleibt unverändert die Quelle für den Import.
+
+- **Daten als JSON:** Das IFS-XML wird anhand des .xsd in JSON umgewandelt (`data`, `labels`, `info`, `variables`); Listen werden Arrays. Diese Umwandlung macht später auch Flow.
+- **Ausdrücke statt XPath:** `data.ORDER_NO`, `concat(labels.REPORT_TEXTS.TITLE, ' ', data.ORDER_NO)`, `count(data.ORDER_LINES) > 0`. Der Import setzt die XPath-Ausdrücke des Layouts automatisch um (CUSTOMER_ORDER_CONF_REP: 849 von 849).
+- **Editor (ohne KI):** Element anklicken, Eigenschaften (Wert, Format, „Sichtbar wenn“, Position, Schrift) ändern, im Kopf/Fuß ziehen und Größe ändern, Text/Feld/Linie hinzufügen, löschen, Rückgängig/Wiederholen (Strg+Z/Y, Entf, Pfeiltasten). Tab „Felder“ bindet Datenfelder per Klick.
+- **Speichern:** automatische Arbeitskopie; benannte Designs lokal; Export/Import als JSON-Datei; Prüfung gegen das JSON-Schema.
+- **Connector-HTML:** Aus Design + Daten entsteht das HTML für den Flow-Connector (`FileSystem.convertHtmlToPdf`): HTML 4.01 mit Tabellen-Layout, CSS 2 getrennt (`options.css`), Bilder als data:-URL, plus der passende FlowScript-Aufruf (Seitenformat, Ränder). „Connector-HTML“ über der Vorschau zeigt genau dieses HTML, eine CSS-2-Prüfung meldet Verstöße.
+- „Original .rdl“ zeigt zum Vergleich das Layout direkt aus der .rdl (XPath-Inspektor).
+
+Noch offen: Kopf/Fuß nur auf Seite 1 bzw. am Ende (der Connector kennt keine Kopf-/Fußzeilen), FlowScript-Modul pro Report (XML→JSON + HTML-Aufbau zur Laufzeit), KI-Hilfe auf demselben JSON.
+
 ## Aufbau
 
 | Datei | Zweck |
@@ -47,6 +60,12 @@ Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Lo
 | `src/lib/xml-utils.js` | XML vereinheitlichen (_REQUEST-Hülle, Namespace), XPath 1.0 + IFS-Erweiterungen |
 | `src/lib/xsd-sample.js` | Beispieldaten aus dem Schema, leere Listen füllen, fehlende Beschriftungen |
 | `src/lib/rdl-render.js`, `format.js` | generischer Renderer .rdl → HTML, Zahlen-/Datumsformate |
+| `src/lib/data-json.js` | IFS-XML → Daten-JSON (Form aus dem .xsd) |
+| `src/lib/expr.js` | Ausdruckssprache der Designs (Pfade, Bedingungen, Funktionen), ohne eval |
+| `src/lib/xpath-convert.js`, `rdl-import.js` | XPath → Ausdruck, .rdl → Design-JSON |
+| `src/lib/design-schema.js`, `design-render.js` | JSON-Schema + Prüfung, Renderer Design → HTML |
+| `src/lib/html-export.js` | Connector-HTML (CSS 2, Tabellen-Layout), FlowScript-Aufruf |
+| `src/lib/design-store.js` | Designs und Arbeitskopie lokal speichern |
 | `src/sidepanel/`, `src/designer/`, `src/ui/` | Oberfläche |
 
 ## Entwicklung und Tests
@@ -58,4 +77,5 @@ Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Lo
 - [docs/research/IFS-External-Reports-Gateway.md](docs/research/IFS-External-Reports-Gateway.md)
 - [docs/research/IFS-Bestehende-Reports-als-Startpunkt.md](docs/research/IFS-Bestehende-Reports-als-Startpunkt.md)
 - IFS-Aufrufe: [docs/ifs-endpoints.md](docs/ifs-endpoints.md)
+- Design-Format und Ausdrücke: [docs/design-format.md](docs/design-format.md)
 - Referenz für Code und Konventionen: [Brasijoe/NovacuraBuddy](https://github.com/Brasijoe/NovacuraBuddy)

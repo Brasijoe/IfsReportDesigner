@@ -30,3 +30,10 @@
 .rd-inspect .rd-text.rd-empty { min-height: .9em; min-width: .6em; }
 .rd-graphic.rd-graphic-loaded { border: 0; background: none; display: block; }
 .rd-img { width: 100%; height: 100%; object-fit: contain; object-position: left top; display: block; }
+
+/* Editor */
+.rd-edit [data-rd-abs] { cursor: move; }
+.rd-edit .rd-selected[data-rd-abs] { z-index: 5; }
+.rd-handle { position: absolute; right: -4px; bottom: -4px; width: 9px; height: 9px; background: #0c65f4; border: 1px solid #fff; cursor: nwse-resize; z-index: 6; }
+.rd-edit .rd-static { outline: 1px dashed #bed7ff; }
+.rd-edit .rd-text.rd-empty { background: #fd6e1514; }

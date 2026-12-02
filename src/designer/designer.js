@@ -1,4 +1,5 @@
-// Designer-Tab: Layout (.rdl) als HTML mit Report-Daten, daneben das IFS-PDF, rechts Inspektor.
+// Designer-Tab: Design-JSON bearbeiten (aus dem .rdl importiert), Vorschau mit Report-Daten,
+// daneben das IFS-PDF. Zum Vergleich lässt sich das Original-.rdl direkt darstellen.
 import { createStore } from '../lib/store.js';
 import { createIfsClient } from '../lib/ifs-client.js';
 import { createIfsApi } from '../lib/ifs-api.js';
@@ -6,12 +7,20 @@ import { parseXml, normalizeReportXml, createEvaluator, serializeXml } from '../
 import { parseXsd, generateSample, enrichWithSample } from '../lib/xsd-sample.js';
 import { createRenderer, describeLayout } from '../lib/rdl-render.js';
 import { loadJob, onJobChange, listenForFocus } from '../lib/job.js';
+import { shapeFromModel, xmlToJson, listPaths } from '../lib/data-json.js';
+import { importRdl, DESIGN_FORMAT } from '../lib/rdl-import.js';
+import { createDesignRenderer } from '../lib/design-render.js';
+import { validateDesign } from '../lib/design-schema.js';
+import { parse, quote } from '../lib/expr.js';
+import { exportConnect, withInlineCss, flowScriptCall, blobToDataUrl } from '../lib/html-export.js';
+import { createDesignStore } from '../lib/design-store.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
+const dstore = createDesignStore();
 
 const PREF_KEY = 'rd.designerPrefs';
-const prefs = { data: 'ifs', cond: 'apply', page: 'first', view: 'both', rows: 3, zoom: 80, locale: null };
+const prefs = { pv: 'edit', hx: 'html', src: 'design', data: 'ifs', cond: 'apply', page: 'first', view: 'both', rows: 3, zoom: 80, locale: null, dview: 'json' };
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
 } catch { /* ohne gespeicherte Einstellungen */ }
@@ -21,15 +30,32 @@ const savePrefs = () => {
   } catch { /* egal */ }
 };
 
-const S = { images: null, imageUrls: new Map(), job: null, rdlDoc: null, rdlText: null, xsdModel: null, xsdError: null, pdfUrl: null, renderer: null, layoutInfo: null };
+const S = {
+  images: null, imageBlobs: new Map(), job: null, rdlDoc: null, xsdModel: null, xsdError: null, pdfUrl: null, layoutInfo: null,
+  shape: null, xmlDoc: null, dataJson: null,
+  oldR: null, newR: null,
+  design: null, designNote: null, importInfo: null, index: new Map(), sel: null, undo: [], redo: [], savedAt: null
+};
 
 function msg(kind, text) {
   const d = document.createElement('div');
   d.className = 'msg ' + kind;
   d.textContent = text;
   $('d-msg').appendChild(d);
+  return d;
 }
 const clearMsg = () => ($('d-msg').innerHTML = '');
+const el = (tag, props = {}, ...children) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(n.dataset, v);
+    else if (v !== undefined && v !== null && v !== false) n[k] = v;
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c);
+  return n;
+};
 
 function apiFor(job) {
   return createIfsApi(createIfsClient({
@@ -40,22 +66,25 @@ function apiFor(job) {
 }
 
 // ---------- Toolbar ----------
-function bindSeg(attr, key) {
+function bindSeg(attr, key, after) {
   const buttons = document.querySelectorAll(`[data-${attr}]`);
   const sync = () => buttons.forEach((b) => b.classList.toggle('on', b.dataset[attr] === prefs[key]));
   buttons.forEach((b) => b.addEventListener('click', () => {
     prefs[key] = b.dataset[attr];
     sync();
     savePrefs();
-    if (key === 'view') applyView();
-    else render();
+    (after || render)();
   }));
   sync();
 }
+bindSeg('src', 'src');
 bindSeg('data', 'data');
 bindSeg('cond', 'cond');
 bindSeg('page', 'page');
-bindSeg('view', 'view');
+bindSeg('view', 'view', applyView);
+bindSeg('dview', 'dview', showData);
+bindSeg('hx', 'hx', showExport);
+bindSeg('pv', 'pv', applyPreview);
 $('t-rows').value = prefs.rows;
 $('t-rows').addEventListener('change', () => {
   prefs.rows = Math.max(1, Math.min(20, Number($('t-rows').value) || 3));
@@ -71,8 +100,16 @@ $('t-zoom').value = prefs.zoom;
 $('t-zoom').addEventListener('input', () => {
   prefs.zoom = Number($('t-zoom').value);
   $('paper').style.zoom = prefs.zoom / 100;
+  $('export-frame').style.zoom = prefs.zoom / 100;
   savePrefs();
 });
+async function applyPreview() {
+  const exp = prefs.pv === 'export' && prefs.src === 'design';
+  document.body.classList.toggle('pv-export', exp);
+  $('paper').hidden = exp;
+  $('export-frame').hidden = !exp;
+  if (exp) await refreshHtml();
+}
 function applyView() {
   $('workspace').className = 'workspace view-' + prefs.view;
 }
@@ -82,14 +119,21 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 function selectTab(tab) {
   document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
   document.querySelectorAll('[data-tab-body]').forEach((x) => (x.hidden = x.dataset.tabBody !== tab));
+  if (tab === 'html') refreshHtml();
+  if (tab === 'design') refreshDesignTab();
 }
+const tabShown = (tab) => !document.querySelector(`[data-tab-body="${tab}"]`).hidden;
 
 // ---------- Laden ----------
 async function loadAll(job) {
   clearMsg();
   S.job = job;
-  S.rdlDoc = S.rdlText = S.xsdModel = S.xsdError = null;
+  S.rdlDoc = S.xsdModel = S.xsdError = S.shape = null;
   S.layoutInfo = null;
+  S.design = S.designNote = S.importInfo = null;
+  S.sel = null;
+  S.undo = [];
+  S.redo = [];
   if (S.pdfUrl) URL.revokeObjectURL(S.pdfUrl);
   S.pdfUrl = null;
   $('paper').innerHTML = '';
@@ -112,16 +156,14 @@ async function loadAll(job) {
   const tasks = [];
   if (job.layoutName && /\.rdl$/i.test(job.layoutName)) {
     tasks.push(api.getLayout(job.reportId, job.layoutName).then((t) => {
-      S.rdlText = t;
       S.rdlDoc = parseXml(t, 'Layout (.rdl)');
       S.layoutInfo = describeLayout(S.rdlDoc);
     }).catch((e) => msg('error', 'Layout nicht geladen: ' + e.message)));
   } else {
-    msg('warn', job.layoutName ? `„${job.layoutName}“ ist kein .rdl-Layout; die HTML-Vorschau ist nur für Report-Designer-Layouts möglich.` : 'Kein Layout gewählt.');
+    msg('warn', job.layoutName ? `„${job.layoutName}“ ist kein .rdl-Layout: Import nicht möglich, ein leeres Design ist möglich (Tab „Design“).` : 'Kein Layout gewählt.');
   }
   S.images = null;
-  for (const u of S.imageUrls.values()) if (u) URL.revokeObjectURL(u);
-  S.imageUrls = new Map();
+  S.imageBlobs = new Map();
   tasks.push(api.listReportImages(job.reportId).then((m) => (S.images = m)).catch(() => (S.images = new Map())));
   tasks.push(api.getSchema(job.reportId).then((t) => (S.xsdModel = parseXsd(t))).catch((e) => (S.xsdError = e.message)));
   if (job.hasPdf && job.resultKey) {
@@ -142,10 +184,48 @@ async function loadAll(job) {
     $('pdf-info').textContent = '';
   }
   await Promise.all(tasks);
+  S.shape = S.xsdModel ? shapeFromModel(S.xsdModel) : null;
+  await initDesign();
   render();
 }
 
-// ---------- Rendern ----------
+async function initDesign() {
+  const job = S.job;
+  const work = await dstore.getWork(job.reportId, job.layoutName).catch(() => null);
+  if (work && work.design && work.design.format === DESIGN_FORMAT) {
+    S.design = work.design;
+    S.designNote = `Arbeitskopie vom ${new Date(work.savedAt).toLocaleString()} geladen. „Aus Layout neu erzeugen“ (Tab Design) startet wieder beim Original.`;
+    S.savedAt = work.savedAt;
+    return;
+  }
+  if (S.rdlDoc) {
+    S.design = importFromRdl();
+    S.designNote = null;
+  }
+}
+
+function importFromRdl() {
+  if (!S.rdlDoc) throw new Error('Kein .rdl-Layout geladen.');
+  if (!S.shape) msg('warn', 'Ohne Schema (.xsd) werden Listen nur geraten; Bindungen können abweichen.');
+  const r = importRdl(S.rdlDoc, { shape: S.shape, reportId: S.job.reportId, layoutName: S.job.layoutName });
+  S.importInfo = { warnings: r.warnings, stats: r.stats };
+  return r.design;
+}
+
+function blankDesign() {
+  const p = (S.design && S.design.page) || { width: '21cm', height: '29.7cm', margin: { top: '1cm', right: '1cm', bottom: '1cm', left: '1.5cm' }, fontFamily: 'Arial', fontSize: '10pt' };
+  return {
+    format: DESIGN_FORMAT,
+    report: { id: S.job.reportId },
+    source: { createdAt: new Date().toISOString() },
+    page: JSON.parse(JSON.stringify(p)),
+    pages: { first: ['head', 'page-body', 'foot'] },
+    areas: { head: { height: '3cm', elements: [] }, foot: { height: '1.5cm', elements: [] } },
+    body: { elements: [] }
+  };
+}
+
+// ---------- Daten ----------
 function buildData() {
   const job = S.job;
   const notes = [];
@@ -174,10 +254,11 @@ function buildData() {
   return { doc, notes };
 }
 
+// ---------- Rendern ----------
 function render() {
   const paper = $('paper');
   paper.innerHTML = '';
-  $('inspect').innerHTML = '<span class="muted">Ein Element in der Vorschau anklicken: Datenbindung (XPath), Wert, Bedingung und Eigenschaften erscheinen hier.</span>';
+  document.body.classList.toggle('mode-rdl', prefs.src === 'rdl');
   if (!S.job) return;
   let data;
   try {
@@ -188,7 +269,23 @@ function render() {
     $('html-info').textContent = '';
     return;
   }
-  showXml(data.doc);
+  S.xmlDoc = data.doc;
+  S.dataJson = xmlToJson(data.doc, S.shape);
+  showData();
+  paper.style.zoom = prefs.zoom / 100;
+  if (prefs.src === 'rdl') renderRdl(data);
+  else renderDesign(data);
+  renderFields();
+  loadImages();
+  if (tabShown('html') || prefs.pv === 'export') refreshHtml();
+  if (tabShown('design')) refreshDesignTab();
+  applyPreview();
+}
+
+function renderRdl(data) {
+  const paper = $('paper');
+  paper.className = 'rd-inspect';
+  $('inspect').innerHTML = '<span class="muted">Original-Layout (nur Ansicht). Ein Element anklicken zeigt XPath, Wert und Eigenschaften. Bearbeiten unter „Design“.</span>';
   if (!S.rdlDoc) {
     $('html-info').textContent = '';
     renderNotes(data.notes, null);
@@ -204,187 +301,640 @@ function render() {
     msg('error', e.message);
     return;
   }
-  paper.style.zoom = prefs.zoom / 100;
-  S.renderer = r;
-  $('html-info').textContent = `${Math.round(performance.now() - t0)} ms · ${r.stats.textFields} Textfelder · ${r.stats.repeatedRows} Wiederholzeilen · ${r.stats.hidden} ausgeblendet`;
+  S.oldR = r;
+  $('html-info').textContent = `Original .rdl · ${Math.round(performance.now() - t0)} ms · ${r.stats.textFields} Textfelder · ${r.stats.repeatedRows} Wiederholzeilen · ${r.stats.hidden} ausgeblendet`;
   if (unknownFns.size) data.notes.push(`Unbekannte IFS-Funktionen (leer dargestellt): ${[...unknownFns].join(', ')}.`);
-  renderNotes(data.notes, r);
-  renderFields(r);
-  loadImages();
+  renderNotes(data.notes, r.warnings);
+}
+
+function renderDesign(data) {
+  const paper = $('paper');
+  paper.className = 'rd-inspect rd-edit';
+  if (!S.design) {
+    $('html-info').textContent = '';
+    renderNotes(data.notes, null);
+    paper.appendChild(el('div', { class: 'empty' }, 'Noch kein Design. Mit einem .rdl-Layout entsteht es automatisch, sonst im Tab „Design“ ein leeres Design anlegen.'));
+    showProps();
+    updateEditBar();
+    return;
+  }
+  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', conditions: prefs.cond });
+  const t0 = performance.now();
+  try {
+    paper.appendChild(r.render(S.design, S.dataJson, { pageType: prefs.page }));
+  } catch (e) {
+    msg('error', e.message);
+    return;
+  }
+  S.newR = r;
+  S.index = indexDesign(S.design);
+  if (S.sel && !S.index.has(S.sel)) S.sel = null;
+  $('html-info').textContent = `Design · ${Math.round(performance.now() - t0)} ms · ${r.stats.textFields} Textfelder · ${r.stats.repeatedRows} Wiederholzeilen · ${r.stats.hidden} ausgeblendet`;
+  const notes = [...data.notes];
+  if (S.designNote) notes.unshift(S.designNote);
+  if (S.importInfo) {
+    const { stats, warnings } = S.importInfo;
+    notes.push(`Import aus ${S.job.layoutName}: ${stats.converted} von ${stats.expressions} XPath-Ausdrücken in JSON-Ausdrücke umgesetzt${warnings.length ? `, ${warnings.length} offen (Tab Design)` : ''}.`);
+  }
+  renderNotes(notes, r.warnings);
+  markSelection();
+  showProps();
+  updateEditBar();
 }
 
 /** Ersetzt Bild-Platzhalter durch die Bilder aus IFS (Report Logos / Report Images). */
+function imageBlob(name) {
+  const k = name.toLowerCase();
+  if (!S.images || !S.images.has(k)) return null;
+  if (!S.imageBlobs.has(k)) S.imageBlobs.set(k, apiFor(S.job).getImage(S.images.get(k)).then((b) => ({ blob: b, url: URL.createObjectURL(b) })).catch(() => null));
+  return S.imageBlobs.get(k);
+}
+
 async function loadImages() {
   if (!S.images || !S.images.size || !S.job) return;
-  const api = apiFor(S.job);
   const nodes = [...$('paper').querySelectorAll('.rd-graphic[data-img-candidates]')].filter((n) => !n.dataset.imgDb);
-  let missing = 0;
   for (const node of nodes) {
     const names = JSON.parse(node.dataset.imgCandidates || '[]');
     const name = names.find((n) => S.images.has(n.toLowerCase()));
     if (!name) {
-      missing++;
       node.title = 'In IFS nicht gefunden: ' + names.join(', ');
       continue;
     }
-    const k = name.toLowerCase();
-    if (!S.imageUrls.has(k)) {
-      S.imageUrls.set(k, api.getImage(S.images.get(k)).then((b) => URL.createObjectURL(b)).catch(() => null));
-    }
-    const url = await S.imageUrls.get(k);
-    if (!url || !node.isConnected) continue;
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = name;
-    img.className = 'rd-img';
+    const got = await imageBlob(name);
+    if (!got || !node.isConnected) continue;
+    const img = el('img', { src: got.url, alt: name, class: 'rd-img', draggable: false });
+    const handle = node.querySelector('.rd-handle');
     node.textContent = '';
     node.classList.add('rd-graphic-loaded');
     node.appendChild(img);
+    if (handle) node.appendChild(handle);
   }
-  if (missing) console.info(`[RD] ${missing} Bild(er) in IFS nicht gefunden`);
 }
 
-paperClick();
-function paperClick() {
-  $('paper').addEventListener('click', (e) => {
-    const el = e.target.closest('[data-rd-id]');
-    if (!el || !S.renderer) return;
-    $('paper').querySelectorAll('.rd-selected').forEach((x) => x.classList.remove('rd-selected'));
-    el.classList.add('rd-selected');
-    showInspector(S.renderer.registry[Number(el.dataset.rdId)]);
-    selectTab('inspect');
+// ---------- Design-Index ----------
+function indexDesign(design) {
+  const idx = new Map();
+  const walk = (list, holder, parentId) => {
+    (list || []).forEach((e) => {
+      idx.set(e.id, { el: e, list, holder, parentId });
+      if (e.type === 'box') walk(e.elements, 'box', e.id);
+      if (e.type === 'table') {
+        const rowsOf = (rows) => (rows || []).forEach((r) => (r.cells || []).forEach((c) => walk(c.elements, 'cell', e.id)));
+        rowsOf(e.header && e.header.rows);
+        rowsOf(e.rows);
+        rowsOf(e.footer && e.footer.rows);
+      }
+    });
+  };
+  for (const [id, a] of Object.entries(design.areas || {})) walk(a.elements, 'area:' + id, null);
+  walk(design.body && design.body.elements, 'body', null);
+  return idx;
+}
+const isAbsHolder = (h) => h && (h.startsWith('area:') || h === 'box');
+function nextId() {
+  let max = 0;
+  for (const id of S.index.keys()) {
+    const m = /^e(\d+)$/.exec(id);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `e${max + 1}`;
+}
+
+// ---------- Längen ----------
+const PER_CM = { cm: 1, mm: 0.1, in: 2.54, pt: 2.54 / 72, pc: 2.54 / 6, px: 1 / 37.7953 };
+function toCm(v, fallback = 0) {
+  const m = /^(-?\d*\.?\d+)\s*(cm|mm|in|pt|pc|px)?$/.exec(String(v || '').trim());
+  if (!m) return fallback;
+  return Number(m[1]) * PER_CM[m[2] || 'pt'];
+}
+const cm = (n) => `${Math.round(n * 100) / 100}cm`;
+const LEN_RE = /^-?\d*\.?\d+(cm|mm|in|pt|px|pc|em|%)$/;
+
+// ---------- Bearbeiten ----------
+function commit(fn, { select } = {}) {
+  const before = JSON.stringify(S.design);
+  const res = fn(S.design);
+  if (res && res.format === DESIGN_FORMAT) S.design = res;
+  if (JSON.stringify(S.design) === before) {
+    if (select !== undefined && select !== S.sel) { S.sel = select; render(); }
+    return; // nichts geändert (z. B. doppeltes change beim Neuaufbau)
+  }
+  S.undo.push(before);
+  if (S.undo.length > 100) S.undo.shift();
+  S.redo = [];
+  S.designNote = null;
+  if (select !== undefined) S.sel = select;
+  scheduleWorkSave();
+  render();
+}
+function undo() {
+  if (!S.undo.length) return;
+  S.redo.push(JSON.stringify(S.design));
+  S.design = JSON.parse(S.undo.pop());
+  scheduleWorkSave();
+  render();
+}
+function redo() {
+  if (!S.redo.length) return;
+  S.undo.push(JSON.stringify(S.design));
+  S.design = JSON.parse(S.redo.pop());
+  scheduleWorkSave();
+  render();
+}
+let saveTimer = null;
+let savePending = false;
+window.addEventListener('pagehide', () => {
+  // Ausstehende Arbeitskopie nicht verlieren
+  if (savePending && S.job && S.design) dstore.setWork(S.job.reportId, S.job.layoutName, S.design);
+});
+function scheduleWorkSave() {
+  clearTimeout(saveTimer);
+  savePending = true;
+  saveTimer = setTimeout(async () => {
+    savePending = false;
+    try {
+      await dstore.setWork(S.job.reportId, S.job.layoutName, S.design);
+      S.savedAt = new Date().toISOString();
+      updateEditBar();
+    } catch (e) {
+      msg('error', 'Arbeitskopie nicht gespeichert: ' + e.message);
+    }
+  }, 500);
+}
+
+function updateEditBar() {
+  const on = prefs.src === 'design' && !!S.design;
+  for (const id of ['ed-add-text', 'ed-add-field', 'ed-add-line']) $(id).disabled = !on;
+  $('ed-undo').disabled = !on || !S.undo.length;
+  $('ed-redo').disabled = !on || !S.redo.length;
+  $('ed-delete').disabled = !on || !S.sel;
+  $('ed-parent').disabled = !on || !S.sel || !(S.index.get(S.sel) || {}).parentId;
+  $('ed-status').textContent = !S.design ? '' : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · ');
+}
+
+function select(id) {
+  S.sel = id;
+  markSelection();
+  showProps();
+  updateEditBar();
+}
+
+function markSelection() {
+  const paper = $('paper');
+  paper.querySelectorAll('.rd-selected').forEach((x) => x.classList.remove('rd-selected'));
+  paper.querySelectorAll('.rd-handle').forEach((x) => x.remove());
+  if (!S.sel) return;
+  const nodes = paper.querySelectorAll(`[data-rd-id="${CSS.escape(S.sel)}"]`);
+  nodes.forEach((n) => n.classList.add('rd-selected'));
+  const first = nodes[0];
+  const entry = S.index.get(S.sel);
+  if (first && first.dataset.rdAbs && entry && entry.el.type !== 'table') first.appendChild(el('div', { class: 'rd-handle', title: 'Größe ändern' }));
+}
+
+function removeSelected() {
+  const entry = S.index.get(S.sel);
+  if (!entry) return;
+  const parent = entry.parentId;
+  commit(() => {
+    const i = entry.list.indexOf(entry.el);
+    if (i >= 0) entry.list.splice(i, 1);
+  }, { select: parent || null });
+}
+
+function addElement(kind) {
+  if (!S.design) return;
+  const id = nextId();
+  const entry = S.sel ? S.index.get(S.sel) : null;
+  let list;
+  let at;
+  let box = null;
+  if (entry && isAbsHolder(entry.holder)) {
+    list = entry.list;
+    at = list.indexOf(entry.el) + 1;
+    const b = entry.el.box || {};
+    box = { left: b.left || '0cm', top: cm(toCm(b.top) + toCm(b.height || '0.5cm') + 0.1) };
+  } else if (entry) {
+    list = entry.list;
+    at = list.indexOf(entry.el) + 1;
+  } else {
+    const refs = (S.design.pages && (S.design.pages[prefs.page] || Object.values(S.design.pages)[0])) || [];
+    const areaId = refs.slice(0, Math.max(0, refs.indexOf('page-body'))).find((r) => S.design.areas[r]) || Object.keys(S.design.areas || {})[0];
+    if (areaId) {
+      list = S.design.areas[areaId].elements;
+      box = { left: '0.5cm', top: '0.5cm' };
+    } else list = S.design.body.elements;
+    at = list.length;
+  }
+  let neu;
+  if (kind === 'line') neu = { id, type: 'line', box: { ...(box || {}), width: '5cm' }, style: { borderTop: '0.5pt solid #000000' } };
+  else {
+    neu = { id, type: 'text', value: kind === 'text' ? quote('Neuer Text') : "''", style: { fontSize: '9pt' } };
+    if (box) neu.box = { ...box, width: '5cm', height: '0.5cm' };
+  }
+  if (!box && neu.box) delete neu.box.left;
+  commit(() => list.splice(at, 0, neu), { select: id });
+  if (kind === 'field') {
+    selectTab('fields');
+    $('fields-filter').focus();
+  }
+}
+
+$('ed-undo').addEventListener('click', undo);
+$('ed-redo').addEventListener('click', redo);
+$('ed-add-text').addEventListener('click', () => addElement('text'));
+$('ed-add-field').addEventListener('click', () => addElement('field'));
+$('ed-add-line').addEventListener('click', () => addElement('line'));
+$('ed-delete').addEventListener('click', removeSelected);
+$('ed-parent').addEventListener('click', () => {
+  const e = S.index.get(S.sel);
+  if (e && e.parentId) select(e.parentId);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (prefs.src !== 'design' || !S.design) return;
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+  if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
+  if (!S.sel) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelected(); return; }
+  if (e.key === 'Escape') { select(null); return; }
+  const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  const entry = S.index.get(S.sel);
+  if (dir && entry && isAbsHolder(entry.holder)) {
+    e.preventDefault();
+    const step = e.shiftKey ? 0.5 : 0.05;
+    commit(() => {
+      const b = (entry.el.box = entry.el.box || {});
+      b.left = cm(toCm(b.left) + dir[0] * step);
+      b.top = cm(toCm(b.top) + dir[1] * step);
+    });
+  }
+});
+
+// Ziehen (verschieben) und Größe ändern für absolut positionierte Elemente
+let drag = null;
+$('paper').addEventListener('pointerdown', (e) => {
+  if (prefs.src !== 'design' || !S.design || e.button !== 0) return;
+  const handle = e.target.closest('.rd-handle');
+  const node = e.target.closest('[data-rd-id]');
+  if (!node) return;
+  const id = node.dataset.rdId;
+  if (id !== S.sel) select(id);
+  const entry = S.index.get(id);
+  if (!entry || !node.dataset.rdAbs || !isAbsHolder(entry.holder)) return;
+  e.preventDefault();
+  drag = { id, node, entry, x: e.clientX, y: e.clientY, resize: !!handle, moved: false, w: node.offsetWidth, h: node.offsetHeight };
+  node.setPointerCapture(e.pointerId);
+});
+$('paper').addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const z = prefs.zoom / 100;
+  const dx = (e.clientX - drag.x) / z;
+  const dy = (e.clientY - drag.y) / z;
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+  drag.moved = true;
+  if (drag.resize) {
+    drag.node.style.width = Math.max(4, drag.w + dx) + 'px';
+    if (drag.entry.el.type !== 'line') drag.node.style.height = Math.max(4, drag.h + dy) + 'px';
+  } else drag.node.style.transform = `translate(${dx}px, ${dy}px)`;
+  drag.dx = dx;
+  drag.dy = dy;
+});
+function endDrag() {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (!d.moved) return;
+  const toCmPx = (px) => px / 37.7953;
+  commit(() => {
+    const b = (d.entry.el.box = d.entry.el.box || {});
+    if (d.resize) {
+      b.width = cm(toCmPx(Math.max(4, d.w + d.dx)));
+      if (d.entry.el.type !== 'line') b.height = cm(toCmPx(Math.max(4, d.h + d.dy)));
+    } else {
+      b.left = cm(toCm(b.left) + toCmPx(d.dx));
+      b.top = cm(toCm(b.top) + toCmPx(d.dy));
+    }
   });
 }
+$('paper').addEventListener('pointerup', endDrag);
+$('paper').addEventListener('pointercancel', endDrag);
 
+// Original-.rdl: Klick zeigt den Inspektor
+$('paper').addEventListener('click', (e) => {
+  if (prefs.src !== 'rdl' || !S.oldR) return;
+  const node = e.target.closest('[data-rd-id]');
+  if (!node) return;
+  $('paper').querySelectorAll('.rd-selected').forEach((x) => x.classList.remove('rd-selected'));
+  node.classList.add('rd-selected');
+  showInspector(S.oldR.registry[Number(node.dataset.rdId)]);
+  selectTab('inspect');
+});
+
+// ---------- Eigenschaften ----------
+const TYPE_LABEL = { text: 'Text', image: 'Bild', line: 'Linie', box: 'Rahmen', table: 'Tabelle', unknown: 'Unbekannt' };
+const isLiteral = (x) => {
+  try {
+    const a = parse(x);
+    return a.k === 'lit' && typeof a.v === 'string';
+  } catch {
+    return false;
+  }
+};
+const litValue = (x) => parse(x).v;
+
+function exprError(x) {
+  try {
+    parse(x);
+    return null;
+  } catch (e) {
+    return e.message;
+  }
+}
+
+/** Eingabefeld, das bei "change" übernimmt. check(v) → Fehlertext oder null. */
+function input(label, value, onCommit, { area = false, check = null, list = null, placeholder = '', tip = null, type = 'text' } = {}) {
+  const err = el('div', { class: 'err', hidden: true });
+  const inp = area
+    ? el('textarea', { value: value ?? '', placeholder, rows: 2, spellcheck: false })
+    : el('input', { type, value: value ?? '', placeholder, spellcheck: false });
+  if (list) inp.setAttribute('list', list);
+  const validate = () => {
+    const m = check ? check(inp.value) : null;
+    err.hidden = !m;
+    err.textContent = m || '';
+    return !m;
+  };
+  inp.addEventListener('input', validate);
+  let done = false;
+  inp.addEventListener('change', () => {
+    if (done || !inp.isConnected) return;
+    if (validate() && inp.value !== String(value ?? '')) {
+      done = true;
+      onCommit(inp.value);
+    }
+  });
+  if (area) inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      inp.dispatchEvent(new Event('change'));
+    }
+  });
+  const lab = el('label', {}, label);
+  if (tip) lab.append(el('span', { class: 'info-tip', tabIndex: 0 }, el('span', { class: 'tip' }, tip)));
+  return el('div', { class: 'field' }, lab, inp, err);
+}
+const exprCheck = (allowEmpty) => (v) => (allowEmpty && !v.trim() ? null : exprError(v));
+const lenCheck = (v) => (!v.trim() || LEN_RE.test(v.trim()) ? null : 'Länge mit Einheit, z. B. 2.5cm oder 9pt');
+
+function setOrDelete(obj, key, v) {
+  if (v === null || v === undefined || v === '') delete obj[key];
+  else obj[key] = v;
+}
+
+function toggle(label, on, onClick) {
+  return el('button', { type: 'button', class: on ? 'on' : '', onclick: onClick }, label);
+}
+
+function showProps() {
+  const box = $('inspect');
+  box.innerHTML = '';
+  if (prefs.src !== 'design') return;
+  if (!S.design) return;
+  const entry = S.sel && S.index.get(S.sel);
+  if (!entry) {
+    box.append(el('div', { class: 'small muted' }, 'Ein Element in der Vorschau anklicken. Absolut positionierte Elemente (Kopf/Fuß) lassen sich ziehen; die Ecke unten rechts ändert die Größe. Pfeiltasten verschieben, Entf löscht, Strg+Z macht rückgängig.'));
+    return;
+  }
+  const e = entry.el;
+  const reg = S.newR && S.newR.registry.get(e.id);
+  const change = (fn) => commit(() => fn(S.index.get(e.id).el));
+  const form = el('div', { class: 'props' });
+  form.append(el('h3', {}, TYPE_LABEL[e.type] || e.type, el('span', { class: 'mono' }, e.id), reg && reg.count > 1 ? el('span', { class: 'pill' }, `${reg.count}× (Wiederholung)`) : null));
+  if (reg && reg.value !== undefined && reg.value !== null) {
+    form.append(el('div', { class: 'label' }, 'Ergebnis'), el('div', { class: 'result' }, reg.value === '' ? '(leer)' : reg.value));
+  } else if (!reg) form.append(el('div', { class: 'small muted' }, 'Gerade nicht sichtbar (Bedingung) oder nicht auf dieser Seite.'));
+
+  const scopes = (reg && reg.scopes) || [];
+  if (scopes.length) form.append(el('div', { class: 'small muted' }, `In Wiederholung: ${scopes.map((s) => `${s.as} (${s.path})`).join(' › ')}. Felder der Zeile direkt, äußere Zeilen über ihren Namen.`));
+
+  if (e.type === 'text') {
+    if (e.xpath) form.append(el('div', { class: 'msg warn' }, 'Aus dem Layout nicht umgesetzt: ' + e.xpath));
+    if (e.value && isLiteral(e.value)) {
+      form.append(input('Text', litValue(e.value), (v) => change((x) => (x.value = quote(v))), { area: true }));
+    }
+    form.append(input('Wert (Ausdruck)', e.value || '', (v) => change((x) => (x.value = v.trim() || "''")), {
+      area: true, check: exprCheck(true), list: 'dl-paths',
+      tip: "Datenfeld wie data.ORDER_NO, Text in Hochkommas 'Text', Funktionen wie concat(a, ' ', b), count(liste), if(bedingung, a, b). Tab „Felder“ fügt Pfade per Klick ein."
+    }));
+    form.append(formatEditor(e, change));
+  }
+  if (e.type === 'image') {
+    form.append(input('Bilddatei', e.file || '', (v) => change((x) => setOrDelete(x, 'file', v.trim())), { tip: 'Name in IFS „Report Logos“ / „Report Images“, z. B. IFSlogbw.gif.' }));
+    form.append(input('Bildname aus Daten (je Zeile ein Ausdruck)', (e.sources || []).join('\n'), (v) => change((x) => setOrDelete(x, 'sources', v.split('\n').map((s) => s.trim()).filter(Boolean).length ? v.split('\n').map((s) => s.trim()).filter(Boolean) : null)), {
+      area: true, check: (v) => v.split('\n').map((s) => s.trim()).filter(Boolean).map(exprError).find(Boolean) || null
+    }));
+    if (e.fromDatabase) form.append(el('div', { class: 'small muted' }, 'Bild kommt in IFS per SQL aus der Datenbank (Media Library); die Vorschau zeigt einen Platzhalter.'));
+  }
+  if (e.type === 'table') {
+    if (e.repeat) {
+      form.append(el('div', { class: 'grid2' },
+        input('Wiederholen für (Liste)', e.repeat.source || '', (v) => change((x) => (x.repeat.source = v.trim() || null)), { check: exprCheck(true), list: 'dl-paths' }),
+        input('Zeile heißt', e.repeat.as, (v) => change((x) => (x.repeat.as = v.trim())), { check: (v) => (/^[A-Za-z_]\w*$/.test(v.trim()) ? null : 'Name aus Buchstaben, Ziffern, _') })));
+      if (e.repeat.xpath) form.append(el('div', { class: 'msg warn' }, 'Aus dem Layout nicht umgesetzt: ' + e.repeat.xpath));
+    }
+    form.append(input('Spaltenbreiten', (e.columns || []).join(', '), (v) => change((x) => setOrDelete(x, 'columns', v.split(',').map((s) => s.trim()).filter(Boolean))), {
+      check: (v) => v.split(',').map((s) => s.trim()).filter(Boolean).map(lenCheck).find(Boolean) || null, tip: 'Kommagetrennt, z. B. 2cm, 6cm, 2.5cm'
+    }));
+    form.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!e.showWhenEmpty, onchange: (ev) => change((x) => setOrDelete(x, 'showWhenEmpty', ev.target.checked || null)) }), el('span', {}, 'Auch ohne Zeilen anzeigen')));
+  }
+  if (e.type === 'unknown') form.append(el('div', { class: 'small muted' }, `Element <${e.tag}> aus dem Layout; wird noch nicht dargestellt.`));
+
+  if (e.type !== 'unknown') {
+    if (e.xpathVisible) form.append(el('div', { class: 'msg warn' }, 'Bedingung aus dem Layout nicht umgesetzt: ' + e.xpathVisible));
+    form.append(input('Sichtbar wenn', e.visibleIf || '', (v) => change((x) => setOrDelete(x, 'visibleIf', v.trim())), {
+      area: true, check: exprCheck(true), list: 'dl-paths', placeholder: 'leer = immer sichtbar', tip: "Bedingung, z. B. data.PRINT_PRICES_INCL_TAX == 'Y' oder count(data.ORDER_LINES) > 0"
+    }));
+    form.append(boxEditor(e, entry, change));
+    if (e.type !== 'line') form.append(styleEditor(e, change));
+    else form.append(input('Linie', (e.style && e.style.borderTop) || '', (v) => change((x) => { x.style = x.style || {}; x.style.borderTop = v.trim() || '0.5pt solid #000000'; }), { placeholder: '0.5pt solid #000000' }));
+  }
+  box.append(form);
+}
+
+function boxEditor(e, entry, change) {
+  const abs = isAbsHolder(entry.holder);
+  const b = e.box || {};
+  const keys = e.type === 'table' ? ['left', 'top'] : e.type === 'line' ? ['left', 'top', 'width'] : ['left', 'top', 'width', 'height'];
+  const names = { left: abs ? 'Links' : 'Einzug', top: 'Oben', width: 'Breite', height: 'Höhe' };
+  const shown = abs ? keys : keys.filter((k) => k !== 'top');
+  if (!abs && e.type === 'text') return el('div', { class: 'small muted' }, 'Im Fließtext/Tabellenzelle: Position ergibt sich aus der Zelle.');
+  const wrap = el('div', { class: shown.length === 4 ? 'grid4' : 'grid3' });
+  for (const k of shown) wrap.append(input(names[k], b[k] || '', (v) => change((x) => { x.box = x.box || {}; setOrDelete(x.box, k, v.trim()); if (!Object.keys(x.box).length) delete x.box; }), { check: lenCheck }));
+  return el('div', {}, el('div', { class: 'label' }, abs ? 'Position und Größe' : 'Größe'), wrap);
+}
+
+function styleEditor(e, change) {
+  const s = e.style || {};
+  const set = (k, v) => change((x) => { x.style = x.style || {}; setOrDelete(x.style, k, v); if (!Object.keys(x.style).length) delete x.style; });
+  const align = el('select', { onchange: (ev) => set('textAlign', ev.target.value) },
+    ...[['', 'Standard'], ['left', 'Links'], ['center', 'Mitte'], ['right', 'Rechts'], ['justify', 'Blocksatz']].map(([v, t]) => el('option', { value: v, selected: (s.textAlign || '') === v }, t)));
+  return el('div', {},
+    el('div', { class: 'label' }, 'Schrift und Farbe'),
+    el('div', { class: 'grid3' },
+      input('Größe', s.fontSize || '', (v) => set('fontSize', v.trim()), { check: lenCheck, placeholder: '9pt' }),
+      input('Farbe', s.color || '', (v) => set('color', v.trim()), { placeholder: '#000000' }),
+      input('Hintergrund', s.backgroundColor || '', (v) => set('backgroundColor', v.trim()), { placeholder: 'keiner' })),
+    el('div', { class: 'row', style: 'align-items:center;gap:6px;margin-top:6px' },
+      el('span', { class: 'toggle' },
+        toggle('F', s.fontWeight === 'bold', () => set('fontWeight', s.fontWeight === 'bold' ? null : 'bold')),
+        toggle('K', s.fontStyle === 'italic', () => set('fontStyle', s.fontStyle === 'italic' ? null : 'italic'))),
+      el('div', { class: 'field', style: 'flex:1' }, align)),
+    input('Schriftart', s.fontFamily || '', (v) => set('fontFamily', v.trim()), { placeholder: 'wie Seite' }));
+}
+
+function formatEditor(e, change) {
+  const f = e.format || null;
+  const kind = f ? f.type : '';
+  const sel = el('select', {
+    onchange: (ev) => change((x) => {
+      const t = ev.target.value;
+      if (!t) delete x.format;
+      else if (t === 'number') x.format = { type: 'number', minFrac: '2', maxFrac: '2', groupSize: '3', negNumFormat: '-1.1' };
+      else x.format = { type: 'datetime', dateFormat: 'short', timeFormat: 'none' };
+    })
+  }, ...[['', 'kein Format'], ['number', 'Zahl'], ['datetime', 'Datum/Zeit']].map(([v, t]) => el('option', { value: v, selected: kind === v }, t)));
+  const out = el('div', {}, el('div', { class: 'label' }, 'Format'), sel);
+  const setF = (k, v) => change((x) => setOrDelete(x.format, k, v));
+  if (kind === 'number') {
+    out.append(el('div', { class: 'grid3', style: 'margin-top:6px' },
+      input('Min. Nachk.', f.minFrac || '', (v) => setF('minFrac', v.trim()), { check: (v) => (/^-?\d*$/.test(v.trim()) ? null : 'Zahl') }),
+      input('Max. Nachk.', f.maxFrac || '', (v) => setF('maxFrac', v.trim()), { check: (v) => (/^-?\d*$/.test(v.trim()) ? null : 'Zahl') }),
+      input('Gruppe', f.groupSize || '', (v) => setF('groupSize', v.trim()), { check: (v) => (/^\d*$/.test(v.trim()) ? null : 'Zahl'), tip: 'Tausendergruppe: 3, oder 0 ohne Trennzeichen' })));
+  }
+  if (kind === 'datetime') {
+    const opts = (cur, k) => el('select', { onchange: (ev) => setF(k, ev.target.value) }, ...['none', 'short', 'medium', 'long'].map((v) => el('option', { value: v, selected: cur === v }, v)));
+    out.append(el('div', { class: 'grid2', style: 'margin-top:6px' },
+      el('div', { class: 'field' }, el('label', {}, 'Datum'), opts(f.dateFormat || 'none', 'dateFormat')),
+      el('div', { class: 'field' }, el('label', {}, 'Zeit'), opts(f.timeFormat || 'none', 'timeFormat'))));
+  }
+  return out;
+}
+
+// ---------- Inspektor (Original .rdl) ----------
 function kv(dl, k, v, cls) {
   if (v === null || v === undefined || v === '') return;
-  const dt = document.createElement('dt');
-  dt.textContent = k;
-  const dd = document.createElement('dd');
-  if (cls) dd.className = cls;
-  dd.textContent = v;
-  dl.append(dt, dd);
+  dl.append(el('dt', {}, k), el('dd', { class: cls || '' }, String(v)));
 }
 
 function showInspector(info) {
   const box = $('inspect');
   box.innerHTML = '';
-  box.classList.remove('muted');
   if (!info) return;
-  const h = document.createElement('h3');
-  h.textContent = '<' + info.tag + '>';
-  h.style.fontSize = '13px';
-  box.appendChild(h);
-  const dl = document.createElement('dl');
-  dl.className = 'kv';
+  box.append(el('h3', { style: 'font-size:13px' }, '<' + info.tag + '>'));
+  const dl = el('dl', { class: 'kv' });
   kv(dl, 'Wert', info.value === '' ? '(leer)' : info.value);
   if (info.raw !== undefined && info.raw !== info.value) kv(dl, 'Rohwert', info.raw);
   kv(dl, 'Format', info.format);
   kv(dl, 'Hinweis', info.note);
   box.appendChild(dl);
-  if (info.data) {
-    const l = document.createElement('div');
-    l.className = 'label';
-    l.textContent = 'Datenbindung (XPath)';
-    const x = document.createElement('div');
-    x.className = 'xpath';
-    x.textContent = info.data;
-    box.append(l, x);
-  }
-  if (info.condition) {
-    const l = document.createElement('div');
-    l.className = 'label';
-    l.textContent = 'Sichtbar wenn';
-    const x = document.createElement('div');
-    x.className = 'xpath';
-    x.textContent = info.condition;
-    box.append(l, x);
-  }
+  if (info.data) box.append(el('div', { class: 'label' }, 'Datenbindung (XPath)'), el('div', { class: 'xpath' }, info.data));
+  if (info.condition) box.append(el('div', { class: 'label' }, 'Sichtbar wenn'), el('div', { class: 'xpath' }, info.condition));
   const props = Object.entries(info.props || {});
   if (props.length) {
-    const l = document.createElement('div');
-    l.className = 'label';
-    l.textContent = 'Eigenschaften';
-    const pd = document.createElement('dl');
-    pd.className = 'kv';
+    const pd = el('dl', { class: 'kv' });
     for (const [k, v] of props) kv(pd, k, v);
-    box.append(l, pd);
+    box.append(el('div', { class: 'label' }, 'Eigenschaften'), pd);
   }
 }
 
-function renderNotes(notes, r) {
+function renderNotes(notes, warnings) {
   const box = $('notes');
   box.innerHTML = '';
   if (S.layoutInfo) {
-    const st = document.createElement('div');
-    st.className = 'stat';
     const li = S.layoutInfo;
-    for (const t of [`Seite ${li.size}`, `${li.counts.tables} Tabellen`, `${li.counts.textFields} Textfelder`, `${li.counts.conditions} Bedingungen`, `${li.counts.images} Bilder`, `Seitentypen: ${li.pageTypes.join(', ') || '–'}`]) {
-      const s = document.createElement('span');
-      s.textContent = t;
-      st.appendChild(s);
-    }
-    box.appendChild(st);
+    box.appendChild(el('div', { class: 'stat' }, ...[`Seite ${li.size}`, `${li.counts.tables} Tabellen`, `${li.counts.textFields} Textfelder`, `${li.counts.conditions} Bedingungen`, `${li.counts.images} Bilder`, `Seitentypen: ${li.pageTypes.join(', ') || '–'}`].map((t) => el('span', {}, t))));
   }
   const all = [...notes];
-  if (r) for (const w of r.warnings) all.push(w.msg + (w.count > 1 ? ` (${w.count}×)` : ''));
+  for (const w of warnings || []) all.push(w.msg + (w.count > 1 ? ` (${w.count}×)` : ''));
   all.push('Vorschau ohne echten Seitenumbruch: die rote Linie markiert die Seitenhöhe, gestrichelt = Seitenumbruch im Layout. Logos kommen aus IFS (Report Logos/Images); Bilder aus der Datenbank (Media Library) sind Platzhalter.');
-  const ul = document.createElement('ul');
-  ul.className = 'note-list';
-  for (const n of all) {
-    const li = document.createElement('li');
-    li.textContent = n;
-    ul.appendChild(li);
+  box.appendChild(el('ul', { class: 'note-list' }, ...all.map((n) => el('li', {}, n))));
+}
+
+// ---------- Felder ----------
+/** Datenpfad (data.ORDER_LINES[].LINE_NO) → Ausdruck im Kontext der Wiederholungen des Elements. */
+function bindPath(path, scopes) {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const pre = scopes[i].path;
+    if (path.startsWith(pre + '.')) {
+      const rest = path.slice(pre.length + 1).replace(/\[\]/g, '');
+      return i === scopes.length - 1 ? rest : `${scopes[i].as}.${rest}`;
+    }
   }
-  box.appendChild(ul);
+  return path.replace(/\[\]/g, '');
 }
 
-function renderFields(r) {
+function renderFields() {
   const box = $('fields');
-  const filter = $('fields-filter').value.trim().toLowerCase();
   box.innerHTML = '';
-  const seen = new Set();
-  r.registry.forEach((info, idx) => {
-    if (info.tag !== 'text-field' || !info.data) return;
-    const key = info.data + '|' + info.value;
-    if (seen.has(key)) return;
-    seen.add(key);
-    if (filter && !(info.data + ' ' + info.value).toLowerCase().includes(filter)) return;
-    const row = document.createElement('div');
-    row.className = 'fieldrow';
-    const v = document.createElement('span');
-    v.className = 'v';
-    v.textContent = info.value || '(leer)';
-    const x = document.createElement('span');
-    x.className = 'x';
-    x.textContent = info.data;
-    row.append(v, x);
-    row.addEventListener('click', () => {
-      const el = $('paper').querySelector(`[data-rd-id="${idx}"]`);
-      if (el) {
-        $('paper').querySelectorAll('.rd-selected').forEach((y) => y.classList.remove('rd-selected'));
-        el.classList.add('rd-selected');
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (!S.dataJson) return;
+  const filter = $('fields-filter').value.trim().toLowerCase();
+  const entry = S.sel && S.index.get(S.sel);
+  const bindable = prefs.src === 'design' && entry && entry.el.type === 'text';
+  const scopes = (bindable && S.newR && (S.newR.registry.get(S.sel) || {}).scopes) || [];
+  const paths = listPaths(S.dataJson);
+  // Pfade auch als Vorschlagsliste für Ausdrucksfelder
+  let dl = $('dl-paths');
+  if (!dl) {
+    dl = el('datalist', { id: 'dl-paths' });
+    document.body.append(dl);
+  }
+  dl.innerHTML = '';
+  for (const p of paths.slice(0, 1500)) dl.append(el('option', { value: bindPath(p.path, scopes) }));
+
+  box.append(el('div', { class: 'small muted' }, bindable ? `Klick bindet das Feld an ${S.sel}.` : 'Datenpfade aus dem Daten-JSON. Zum Binden erst ein Textelement wählen (oder „+ Feld“).'));
+  let n = 0;
+  for (const p of paths) {
+    const expr = bindPath(p.path, scopes);
+    if (filter && !(p.path + ' ' + p.sample).toLowerCase().includes(filter)) continue;
+    if (++n > 400) {
+      box.append(el('div', { class: 'small muted' }, 'Weitere Treffer: Filter verfeinern.'));
+      break;
+    }
+    box.append(el('div', {
+      class: 'fieldrow' + (p.list ? ' list' : '') + (bindable ? ' bindable' : ''),
+      title: bindable ? 'Klicken zum Binden' : '',
+      onclick: () => {
+        if (!bindable) return;
+        const id = S.sel;
+        commit(() => (S.index.get(id).el.value = p.list ? `count(${expr})` : expr));
       }
-    });
-    box.appendChild(row);
-  });
+    }, el('span', { class: 'x' }, expr), el('span', { class: 's' }, p.sample || '(leer)')));
+  }
 }
-$('fields-filter').addEventListener('input', () => S.renderer && renderFields(S.renderer));
+$('fields-filter').addEventListener('input', renderFields);
 
-function showXml(doc) {
-  const text = pretty(doc.documentElement);
-  $('xml-info').textContent = `${Math.round(serializeXml(doc).length / 1024)} KB`;
-  $('xml').textContent = text.slice(0, 400000);
+// ---------- Daten-Tab ----------
+function showData() {
+  if (!S.xmlDoc) return;
+  if (prefs.dview === 'xml') {
+    const xml = serializeXml(S.xmlDoc);
+    $('xml-info').textContent = `IFS-XML, ${Math.round(xml.length / 1024)} KB`;
+    $('xml').textContent = pretty(S.xmlDoc.documentElement).slice(0, 400000);
+  } else {
+    const t = JSON.stringify(S.dataJson, null, 1);
+    $('xml-info').textContent = `Daten-JSON (so arbeitet das Design), ${Math.round(t.length / 1024)} KB`;
+    $('xml').textContent = t.slice(0, 400000);
+  }
 }
 
-/** Eingerückte Darstellung; Blätter in einer Zeile. */
-function pretty(el, depth = 0, out = []) {
+function pretty(node, depth = 0, out = []) {
   const pad = '  '.repeat(depth);
-  const kids = Array.from(el.children);
-  const name = el.localName;
+  const kids = Array.from(node.children);
+  const name = node.localName;
   if (!kids.length) {
-    const t = el.textContent;
+    const t = node.textContent;
     out.push(t ? `${pad}<${name}>${t}</${name}>` : `${pad}<${name}/>`);
   } else {
     out.push(`${pad}<${name}>`);
@@ -394,9 +944,198 @@ function pretty(el, depth = 0, out = []) {
   return depth === 0 ? out.join('\n') : out;
 }
 
+// ---------- Design-Tab ----------
+async function refreshDesignTab() {
+  const v = $('ds-valid');
+  const info = $('ds-import-info');
+  const list = $('ds-list');
+  list.innerHTML = '';
+  if (!S.job) return;
+  if (!S.design) {
+    v.textContent = 'Kein Design.';
+    v.className = 'small muted';
+  } else {
+    const errs = validateDesign(S.design);
+    v.className = 'small ' + (errs.length ? 'err-text' : 'ok-text');
+    v.textContent = errs.length ? `${errs.length} Fehler: ` + errs.slice(0, 5).map((e) => `${e.path || '(Wurzel)'}: ${e.message}`).join(' · ') : `Gültig (${Math.round(JSON.stringify(S.design).length / 1024)} KB, ${S.index.size} Elemente).`;
+  }
+  if (S.importInfo) {
+    const { stats, warnings } = S.importInfo;
+    info.innerHTML = '';
+    info.append(`${stats.elements} Elemente, ${stats.converted}/${stats.expressions} Ausdrücke umgesetzt.`);
+    if (warnings.length) info.append(el('ul', { class: 'note-list' }, ...warnings.slice(0, 50).map((w) => el('li', {}, `${w.id || ''} ${w.where}: ${w.xpath || ''} → ${w.error}`))));
+  } else info.textContent = S.rdlDoc ? 'Design stammt aus einer Arbeitskopie oder Datei.' : 'Kein .rdl-Layout.';
+  const items = await dstore.list(S.job.reportId).catch(() => []);
+  if (!items.length) list.append(el('div', { class: 'small muted' }, 'Noch keine gespeicherten Designs für diesen Report.'));
+  for (const it of items) {
+    const del = el('button', { class: 'ghost', title: 'Löschen' }, 'Löschen');
+    del.addEventListener('click', async () => {
+      if (del.dataset.armed !== '1') {
+        del.dataset.armed = '1';
+        del.textContent = 'Wirklich löschen?';
+        del.className = 'danger';
+        return;
+      }
+      await dstore.remove(S.job.reportId, it.name);
+      refreshDesignTab();
+    });
+    list.append(el('div', { class: 'ds-item' },
+      el('span', { class: 'grow' }, el('strong', {}, it.name), el('span', { class: 'muted' }, ` · ${new Date(it.savedAt).toLocaleString()}`)),
+      el('button', {
+        class: 'secondary',
+        onclick: async () => {
+          const d = await dstore.load(S.job.reportId, it.name);
+          if (!d) return;
+          $('ds-name').value = it.name;
+          commit(() => d, { select: null });
+          S.designNote = `Design „${it.name}“ geladen.`;
+          render();
+        }
+      }, 'Laden'),
+      del));
+  }
+}
+
+$('ds-save').addEventListener('click', async () => {
+  if (!S.design) return;
+  const name = $('ds-name').value.trim();
+  if (!name) {
+    $('ds-name').focus();
+    return;
+  }
+  await dstore.save(S.job.reportId, name, S.design);
+  refreshDesignTab();
+});
+$('ds-export').addEventListener('click', () => {
+  if (!S.design) return;
+  download(`${S.job.reportId}.design.json`, JSON.stringify(S.design, null, 2), 'application/json');
+});
+$('ds-import').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    const errs = validateDesign(d);
+    if (errs.length) throw new Error(`Kein gültiges Design (${errs.length} Fehler), z. B. ${errs[0].path}: ${errs[0].message}`);
+    commit(() => d, { select: null });
+  } catch (e) {
+    msg('error', 'Import fehlgeschlagen: ' + e.message);
+  }
+});
+$('ds-reimport').addEventListener('click', () => {
+  if (!S.rdlDoc) return msg('warn', 'Kein .rdl-Layout geladen.');
+  commit(() => importFromRdl(), { select: null });
+});
+$('ds-blank').addEventListener('click', () => {
+  if (!S.job) return;
+  S.importInfo = null;
+  if (!S.design) {
+    S.design = blankDesign();
+    S.undo = [];
+    scheduleWorkSave();
+    render();
+  } else commit(() => blankDesign(), { select: null });
+});
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// ---------- Export für den Flow-Connector ----------
+async function buildExport() {
+  if (!S.design || !S.dataJson) return null;
+  const images = new Map();
+  const names = new Set();
+  for (const n of $('paper').querySelectorAll('.rd-graphic[data-img-candidates]')) for (const x of JSON.parse(n.dataset.imgCandidates || '[]')) names.add(x);
+  for (const name of names) {
+    const got = await imageBlob(name);
+    if (!got) continue;
+    const ext = (/\.(\w+)$/.exec(name) || [])[1] || '';
+    const mime = { gif: 'image/gif', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff' }[ext.toLowerCase()];
+    const blob = /^image\//.test(got.blob.type) || !mime ? got.blob : new Blob([got.blob], { type: mime });
+    images.set(name.toLowerCase(), await blobToDataUrl(blob));
+  }
+  const r = exportConnect(S.design, S.dataJson, { locale: prefs.locale || 'en-US', pageType: prefs.page, images, title: S.job.reportTitle || S.job.reportId });
+  r.flow = flowScriptCall(r, { fileName: `${S.job.reportId}.pdf` });
+  r.full = withInlineCss(r.html, r.css);
+  return r;
+}
+let lastExport = null;
+async function refreshHtml() {
+  if (!S.design) {
+    lastExport = null;
+    $('hx-info').textContent = 'Kein Design.';
+    showExport();
+    return;
+  }
+  const r = await buildExport();
+  lastExport = r;
+  if (!r) return;
+  const o = r.options;
+  $('hx-info').textContent = [`${Math.round(r.html.length / 1024)} KB HTML`, `Seite ${o.layout.pageSize}${o.layout.pageSize === 'Manual' ? ` ${o.layout.pageWidth}×${o.layout.pageHeight} pt` : ''} ${o.layout.pageOrientation}`, `Ränder ${o.margin.marginTop}/${o.margin.marginRight}/${o.margin.marginBottom}/${o.margin.marginLeft} pt`, ...r.warnings].join(' · ');
+  const lint = $('hx-lint');
+  lint.className = 'small ' + (r.lint.length ? 'err-text' : 'ok-text');
+  lint.textContent = r.lint.length ? 'Nicht CSS-2-konform: ' + r.lint.join(', ') : 'CSS-2-Prüfung bestanden (keine Flexbox, kein position/calc, kein <style>, keine Skripte).';
+  showExport();
+}
+function showExport() {
+  const r = lastExport;
+  const frame = $('export-frame');
+  const code = $('hx-code');
+  if (!r) {
+    frame.removeAttribute('srcdoc');
+    code.textContent = '';
+    return;
+  }
+  // Vorschau in Seitenbreite (Inhalt = Seite minus Ränder, die setzt der Connector)
+  const o = r.options;
+  const wPt = o.layout.pageSize === 'Manual' ? o.layout.pageWidth : { A3: 842, A4: 595, A5: 420, B4: 709, B5: 499 }[o.layout.pageSize] || 595;
+  const pageW = o.layout.pageOrientation === 'landscape' && o.layout.pageSize !== 'Manual' ? Math.round(wPt * 1.414) : wPt;
+  frame.style.width = Math.round(pageW / 0.75) + 'px';
+  frame.style.height = Math.round((pageW * 1.414) / 0.75) + 'px';
+  frame.style.zoom = prefs.zoom / 100;
+  const m = o.margin;
+  frame.srcdoc = r.full.replace('</style>', `body { padding: ${m.marginTop}pt ${m.marginRight}pt ${m.marginBottom}pt ${m.marginLeft}pt; }\n</style>`);
+  const t = prefs.hx === 'css' ? r.css : prefs.hx === 'flow' ? r.flow : r.html;
+  code.textContent = t.length > 300000 ? t.slice(0, 300000) + '\n… (gekürzt, vollständig über Kopieren/Herunterladen)' : t;
+}
+$('hx-open').addEventListener('click', async () => {
+  const r = lastExport || (await buildExport());
+  if (!r) return;
+  const url = URL.createObjectURL(new Blob([r.full], { type: 'text/html' }));
+  const a = el('a', { href: url, target: '_blank', rel: 'noopener' });
+  document.body.append(a);
+  a.click();
+  a.remove();
+});
+$('hx-copy').addEventListener('click', async () => {
+  const r = lastExport || (await buildExport());
+  if (!r) return;
+  const t = prefs.hx === 'css' ? r.css : prefs.hx === 'flow' ? r.flow : r.html;
+  try {
+    await navigator.clipboard.writeText(t);
+    $('hx-info').textContent = `${prefs.hx === 'css' ? 'CSS' : prefs.hx === 'flow' ? 'FlowScript' : 'HTML'} in die Zwischenablage kopiert.`;
+  } catch (e) {
+    msg('error', 'Kopieren nicht möglich: ' + e.message);
+  }
+});
+$('hx-download').addEventListener('click', async () => {
+  const r = lastExport || (await buildExport());
+  if (!r) return;
+  download(`${S.job.reportId}.html`, r.html, 'text/html');
+  download(`${S.job.reportId}.css`, r.css, 'text/css');
+});
+
 // ---------- Start ----------
 listenForFocus();
 onJobChange((job) => loadAll(job));
+updateEditBar();
 loadJob().then((job) => {
   if (!job) {
     msg('info', 'Noch kein Report gewählt. Im Side Panel verbinden, Report und Layout wählen und Daten holen.');

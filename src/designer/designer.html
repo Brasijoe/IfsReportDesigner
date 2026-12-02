@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Report Designer – Vorschau</title>
+  <title>Report Designer</title>
   <link rel="stylesheet" href="../ui/base.css">
   <link rel="stylesheet" href="render.css">
   <link rel="stylesheet" href="designer.css">
@@ -19,6 +19,10 @@
   </header>
 
   <div class="toolbar" id="toolbar">
+    <div class="seg" role="radiogroup" aria-label="Quelle">
+      <button data-src="design" class="on" title="Design-JSON: bearbeitbar, daraus entsteht das HTML für den Connector">Design (bearbeiten)</button>
+      <button data-src="rdl" title="Original-Layout (.rdl) direkt dargestellt, nur zum Vergleich">Original .rdl</button>
+    </div>
     <div class="seg" role="radiogroup" aria-label="Daten">
       <button data-data="ifs" class="on" title="Daten so, wie IFS sie liefert">IFS-Daten</button>
       <button data-data="mixed" title="IFS-Daten, leere Listen mit Beispielzeilen aus dem Schema gefüllt">+ Beispielzeilen</button>
@@ -44,12 +48,25 @@
     <label class="tb-field">Zoom <input type="range" id="t-zoom" min="40" max="150" value="80"></label>
   </div>
 
+  <div class="toolbar edit-bar" id="edit-bar">
+    <button class="secondary" id="ed-undo" title="Rückgängig (Strg+Z)">↶ Rückgängig</button>
+    <button class="secondary" id="ed-redo" title="Wiederholen (Strg+Y)">↷ Wiederholen</button>
+    <span class="sep"></span>
+    <button class="secondary" id="ed-add-text" title="Festen Text hinzufügen">+ Text</button>
+    <button class="secondary" id="ed-add-field" title="Datenfeld hinzufügen, danach im Tab „Felder“ ein Feld wählen">+ Feld</button>
+    <button class="secondary" id="ed-add-line" title="Linie hinzufügen">+ Linie</button>
+    <button class="secondary" id="ed-parent" title="Übergeordnetes Element wählen">⤒ Übergeordnet</button>
+    <button class="danger" id="ed-delete" title="Gewähltes Element löschen (Entf)">Löschen</button>
+    <span class="grow"></span>
+    <span class="small muted" id="ed-status"></span>
+  </div>
+
   <div id="d-msg" class="d-msg"></div>
 
   <main class="workspace view-both" id="workspace">
     <section class="pane" id="pane-html">
-      <div class="pane-head"><h2>HTML-Vorschau</h2><span class="small muted" id="html-info"></span></div>
-      <div class="pane-body paper-bg"><div id="paper" class="rd-inspect"></div></div>
+      <div class="pane-head"><h2>HTML-Vorschau</h2><div class="seg small" role="radiogroup" aria-label="Vorschau"><button data-pv="edit" class="on" title="Bearbeitbare Vorschau">Editor</button><button data-pv="export" title="Genau das HTML, das der Flow-Connector bekommt">Connector-HTML</button></div><span class="small muted" id="html-info"></span></div>
+      <div class="pane-body paper-bg"><div id="paper" class="rd-inspect"></div><iframe id="export-frame" class="export-frame" title="Connector-HTML" sandbox="" hidden></iframe></div>
     </section>
     <section class="pane" id="pane-pdf">
       <div class="pane-head"><h2>IFS-PDF</h2><span class="small muted" id="pdf-info"></span><a id="pdf-open" class="small" target="_blank" hidden>in neuem Tab</a></div>
@@ -60,12 +77,40 @@
         <button data-tab="inspect" class="on">Element</button>
         <button data-tab="notes">Hinweise</button>
         <button data-tab="fields">Felder</button>
-        <button data-tab="xml">XML</button>
+        <button data-tab="data">Daten</button>
+        <button data-tab="design">Design</button>
+        <button data-tab="html">HTML</button>
       </nav>
       <div class="tab-body" data-tab-body="inspect"><div id="inspect" class="small muted">Ein Element in der Vorschau anklicken: Datenbindung (XPath), Wert, Bedingung und Eigenschaften erscheinen hier.</div></div>
       <div class="tab-body" data-tab-body="notes" hidden><div id="notes"></div></div>
       <div class="tab-body" data-tab-body="fields" hidden><input type="text" id="fields-filter" placeholder="Filtern …"><div id="fields"></div></div>
-      <div class="tab-body" data-tab-body="xml" hidden><div class="actions small"><span class="muted" id="xml-info"></span></div><pre id="xml" class="xml"></pre></div>
+      <div class="tab-body" data-tab-body="data" hidden>
+        <div class="seg small" role="radiogroup" aria-label="Datenansicht"><button data-dview="json" class="on">JSON</button><button data-dview="xml">XML (IFS)</button></div>
+        <span class="small muted" id="xml-info"></span>
+        <pre id="xml" class="xml"></pre>
+      </div>
+      <div class="tab-body" data-tab-body="design" hidden>
+        <div class="label">Design speichern</div>
+        <div class="row"><div class="field"><input type="text" id="ds-name" placeholder="Name, z. B. Standard"></div><button id="ds-save">Speichern</button></div>
+        <div class="label">Gespeicherte Designs <span class="info-tip" tabindex="0"><span class="tip">Lokal in dieser Extension gespeichert (pro Report). Später zusätzlich in Novacura Flow. Änderungen landen außerdem automatisch in einer Arbeitskopie.</span></span></div>
+        <div id="ds-list" class="ds-list"></div>
+        <div class="label">Datei</div>
+        <div class="actions"><button class="secondary" id="ds-export">JSON exportieren</button><label class="btn secondary" for="ds-import">JSON importieren</label><input type="file" id="ds-import" accept=".json,application/json" hidden></div>
+        <div class="actions"><button class="ghost" id="ds-reimport">Aus Layout (.rdl) neu erzeugen</button><button class="ghost" id="ds-blank">Leeres Design</button></div>
+        <div class="label">Prüfung (JSON-Schema rd-design/1)</div>
+        <div id="ds-valid" class="small"></div>
+        <div class="label">Import aus .rdl</div>
+        <div id="ds-import-info" class="small muted"></div>
+      </div>
+      <div class="tab-body" data-tab-body="html" hidden>
+        <p class="small muted">Ausgabe für den Flow-Connector (File System, <code>convertHtmlToPdf</code>): HTML 4.01 mit Tabellen-Layout, CSS 2 getrennt, Bilder als data:-URL. Erzeugt aus Design + aktuellen Daten. Links unter „Connector-HTML“ siehst du genau dieses HTML.</p>
+        <div id="hx-lint" class="small"></div>
+        <div class="actions"><button id="hx-open">In neuem Tab öffnen</button><button class="secondary" id="hx-download">HTML + CSS herunterladen</button><button class="secondary" id="hx-copy">Kopieren</button></div>
+        <div id="hx-info" class="small muted"></div>
+        <div class="seg small" role="radiogroup" aria-label="Code"><button data-hx="html" class="on">HTML</button><button data-hx="css">CSS</button><button data-hx="flow">FlowScript</button></div>
+        <pre id="hx-code" class="xml"></pre>
+      </div>
+    </div>
     </aside>
   </main>
   <script type="module" src="designer.js"></script>

@@ -41,3 +41,33 @@ body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .stat { display: flex; flex-wrap: wrap; gap: 6px; }
 .stat span { background: var(--surface-alt); border-radius: 999px; padding: 2px 9px; font-size: 11.5px; }
 @media (max-width: 1100px) { .workspace { grid-template-columns: 1fr 1fr; } .side { grid-column: 1 / -1; max-height: 40vh; border-top: 1px solid var(--line); } body { overflow: auto; height: auto; } }
+
+.edit-bar { padding: 6px 14px; background: var(--surface); }
+.edit-bar button { padding: 4px 11px; font-size: 12px; }
+.edit-bar .sep { width: 1px; align-self: stretch; background: var(--line); }
+.mode-rdl .edit-bar { display: none; }
+.props { display: flex; flex-direction: column; gap: 8px; }
+.props .field input, .props .field select, .props .field textarea { padding: 5px 7px; font-size: 12px; }
+.props textarea { font-family: var(--font-mono); font-size: 11.5px; resize: vertical; min-height: 38px; }
+.props .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.props .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.props .err { color: var(--red); font-size: 11.5px; }
+.props .toggle { display: inline-flex; gap: 4px; }
+.props .toggle button { padding: 3px 9px; font-size: 12px; background: var(--surface); color: var(--ink-muted); border-color: var(--line); }
+.props .toggle button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.props h3 { font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.props h3 .mono { color: var(--ink-muted); font-weight: 400; }
+.props .result { font-size: 12px; background: var(--surface-alt); border-radius: 6px; padding: 5px 8px; overflow-wrap: anywhere; }
+.ds-list { display: flex; flex-direction: column; gap: 4px; }
+.ds-item { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ds-item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ds-item button { padding: 3px 9px; font-size: 11.5px; }
+.ok-text { color: var(--green); }
+.err-text { color: var(--red); }
+.fieldrow .s { font-size: 11px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.fieldrow.list .x::after { content: "  (Liste)"; color: var(--orange); }
+.fieldrow.bindable { border-left: 3px solid var(--accent); padding-left: 6px; }
+.tab-body > * { flex-shrink: 0; }
+.export-frame { border: 0; background: #fff; box-shadow: 0 2px 16px rgba(0,0,0,.18); display: block; margin: 0 auto; }
+.pane-head .seg { align-self: center; }
+.pv-export .edit-bar button { opacity: .5; pointer-events: none; }

@@ -31,7 +31,7 @@ try {
     console.log('\n# Unit (Chromium)');
     const page = await browser.newPage();
     page.on('pageerror', (e) => report('Seitenfehler', false, e.message));
-    const files = ['lib.test.js', ...(samplesDir ? ['sample.test.js'] : [])];
+    const files = ['lib.test.js', 'design.test.js', ...(samplesDir ? ['sample.test.js'] : [])];
     await page.goto(`${url}/tests/unit.html?files=${files.join(',')}`);
     await page.waitForFunction(() => window.__results, null, { timeout: 60000 });
     for (const r of await page.evaluate(() => window.__results)) report(r.name, r.ok, r.error);
@@ -137,10 +137,103 @@ try {
         const src = await designer.locator('#d-source').innerText();
         if (!/volles XML/.test(src)) throw new Error('Quelle: ' + src);
       });
-      await step('Designer: Element anklicken zeigt XPath im Inspektor', async () => {
+      await step('Designer: Element anklicken zeigt den JSON-Ausdruck (aus XPath umgesetzt)', async () => {
+        await designer.click('#paper .rd-text:has-text("INV-42")');
+        await designer.waitForSelector('#inspect .props');
+        const v = await designer.locator('#inspect textarea').last().inputValue().catch(() => '');
+        const all = await designer.$$eval('#inspect textarea, #inspect input', (els) => els.map((e) => e.value));
+        if (!all.includes('data.INVOICE_NO')) throw new Error('Inspektor: ' + JSON.stringify(all) + v);
+      });
+      await step('Editor: Wert ändern, Rückgängig, Wiederholen', async () => {
+        const ta = designer.locator('#inspect .field:has(label:has-text("Wert")) textarea');
+        await ta.fill("concat('Nr. ', data.INVOICE_NO)");
+        await ta.press('Enter');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Nr. INV-42'), null, { timeout: 5000 }).catch(async (e) => {
+          await designer.screenshot({ path: path.join(OUT, 'fehler-designer.png') });
+          throw new Error(e.message + ' | ' + (await designer.locator('#d-msg').innerText()) + ' | ' + errors.join(' / ') + ' | ' + (await designer.locator('#inspect').innerText()).slice(0, 300));
+        });
+        const dbg = async () => JSON.stringify({ active: await designer.evaluate(() => document.activeElement && document.activeElement.outerHTML.slice(0, 80)), undo: await designer.locator('#ed-undo').isDisabled(), st: await designer.locator('#ed-status').innerText() });
+        const d1 = await dbg();
+        await designer.click('#ed-undo');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Nr. INV-42'), null, { timeout: 5000 }).catch(async (e) => { throw new Error('undo-button ' + d1 + ' ' + (await dbg())); });
+        await designer.click('#ed-redo');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Nr. INV-42'), null, { timeout: 5000 });
+        await designer.click('#paper .rd-text:has-text("Nr. INV-42")');
+        await designer.keyboard.press('Control+z');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Nr. INV-42'), null, { timeout: 5000 }).catch(async (e) => { throw new Error('undo-key ' + (await dbg())); });
+        await designer.keyboard.press('Control+y');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Nr. INV-42'));
+      });
+      await step('Editor: ungültiger Ausdruck wird abgelehnt', async () => {
+        const ta = designer.locator('#inspect .field:has(label:has-text("Wert")) textarea');
+        await ta.fill('concat(data.');
+        await designer.waitForSelector('#inspect .err:not([hidden])');
+        await ta.press('Enter');
+        if (!(await designer.locator('#paper').innerText()).includes('Nr. INV-42')) throw new Error('kaputter Ausdruck übernommen');
+      });
+      await step('Editor: Element ziehen verschiebt es (Position in cm)', async () => {
+        const node = designer.locator('#paper .rd-text:has-text("Nr. INV-42")');
+        const before = await designer.locator('#inspect .field:has(label:has-text("Links")) input').inputValue();
+        const b = await node.boundingBox();
+        await designer.mouse.move(b.x + 5, b.y + 5);
+        await designer.mouse.down();
+        await designer.mouse.move(b.x + 45, b.y + 25, { steps: 5 });
+        await designer.mouse.up();
+        await designer.waitForFunction((old) => { const i = document.querySelector('#inspect .field input'); const l = [...document.querySelectorAll('#inspect .field')].find((f) => /Links/.test(f.querySelector('label').textContent)); return l && l.querySelector('input').value !== old; }, before);
+        const after = await designer.locator('#inspect .field:has(label:has-text("Links")) input').inputValue();
+        if (!/cm$/.test(after)) throw new Error(`Links ${before} → ${after}`);
+      });
+      await step('Editor: Text hinzufügen, Feld binden, löschen', async () => {
+        await designer.click('#ed-add-text');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Neuer Text'));
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.fill('#fields-filter', 'CUSTOMER');
+        await designer.click('#fields .fieldrow.bindable:has-text("data.CUSTOMER")');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Neuer Text') && document.getElementById('paper').innerText.split('ACME Ltd').length === 3);
+        await designer.click('#ed-delete');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
+        await designer.fill('#fields-filter', '');
+      });
+      await step('Design speichern, prüfen (Schema gültig), HTML-Export für den Connector', async () => {
+        await designer.click('.tabs [data-tab="design"]');
+        await designer.fill('#ds-name', 'Test');
+        await designer.click('#ds-save');
+        await designer.waitForSelector('#ds-list .ds-item:has-text("Test")');
+        const v = await designer.locator('#ds-valid').innerText();
+        if (!/^Gültig/.test(v)) throw new Error('Prüfung: ' + v);
+        await designer.click('.tabs [data-tab="html"]');
+        await designer.waitForFunction(() => document.getElementById('hx-code').textContent.includes('Nr. INV-42'));
+        const lint = await designer.locator('#hx-lint').innerText();
+        if (!/bestanden/.test(lint)) throw new Error('CSS-2-Prüfung: ' + lint);
+        const html = await designer.locator('#hx-code').textContent();
+        for (const s of ['HTML 4.01', 'Nr. INV-42', 'Widget', 'data:image/', 'rd-band']) if (!html.includes(s)) throw new Error('HTML fehlt: ' + s + ' ' + (html.match(/.{0,200}<img.{0,100}|.{0,300}LOGO.{0,50}/) || [html.slice(0, 600)])[0]);
+        if (/<script|<style|display:\s*flex|position:/i.test(html)) throw new Error('HTML nicht Connect-tauglich');
+        await designer.click('[data-hx="flow"]');
+        const flow = await designer.locator('#hx-code').textContent();
+        if (!/convertHtmlToPdf\("DEMO_INVOICE_REP\.pdf", html, \{/.test(flow) || !/pageSize: "A4"/.test(flow)) throw new Error('FlowScript: ' + flow.slice(0, 300));
+        await designer.click('[data-hx="html"]');
+        await designer.click('[data-pv="export"]');
+        await designer.waitForFunction(() => (document.getElementById('export-frame').srcdoc || '').includes('Nr. INV-42'));
+        const ft = await designer.frameLocator('#export-frame').locator('body').innerText();
+        for (const s of ['Invoice', 'Nr. INV-42', 'Widget', '1,000.00', '(1,234.50)', 'Customer: ACME Ltd', 'Page 1 (1)']) if (!ft.includes(s)) throw new Error('Connector-Vorschau fehlt: ' + s);
+        await designer.screenshot({ path: path.join(OUT, '7-designer-connector-html.png') });
+        await designer.click('[data-pv="edit"]');
+        fs.writeFileSync(path.join(OUT, 'export-demo.html'), await designer.evaluate(() => document.getElementById('export-frame').srcdoc));
+      });
+      await step('Arbeitskopie überlebt Neuladen; Original .rdl zeigt XPath', async () => {
+        await designer.reload();
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Nr. INV-42'), null, { timeout: 8000 }).catch(async (e) => {
+          await designer.screenshot({ path: path.join(OUT, 'fehler-designer.png') });
+          const keys = await designer.evaluate(() => Object.keys(localStorage).filter((k) => /rd\.work/.test(k)).map((k) => k + ' ' + (localStorage.getItem(k).includes('Nr. ') ? 'MIT' : 'OHNE') + ' ' + localStorage.getItem(k).length));
+          throw new Error('nach Neuladen: ' + JSON.stringify(keys) + (await designer.locator('#d-msg').innerText()) + ' | ' + errors.join(' / ') + ' | ' + (await designer.locator('#paper').innerText()).slice(0, 200));
+        });
+        await designer.click('[data-src="rdl"]');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Nr. INV-42'));
         await designer.click('#paper .rd-text:has-text("INV-42")');
         const t = await designer.locator('#inspect').innerText();
         if (!t.includes('/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO')) throw new Error('Inspektor: ' + t);
+        await designer.click('[data-src="design"]');
+        await designer.click('.tabs [data-tab="inspect"]');
       });
       await step('Designer: Logo aus IFS „Report Images“ statt Platzhalter', async () => {
         await designer.waitForFunction(() => { const i = document.querySelector('#paper img.rd-img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 });
@@ -180,6 +273,19 @@ try {
         await designer.click('[data-data="mixed"]');
         await designer.waitForTimeout(500);
         await designer.screenshot({ path: path.join(OUT, '6-designer-ifs-layout-beispielzeilen.png') });
+        await step('Echtes IFS-Layout: Connector-HTML ist CSS-2-konform und enthält die Werte', async () => {
+          await designer.click('[data-pv="export"]');
+          await designer.click('.tabs [data-tab="html"]');
+          await designer.waitForFunction(() => (document.getElementById('export-frame').srcdoc || '').includes('DHL Logistics'), null, { timeout: 20000 });
+          const lint = await designer.locator('#hx-lint').innerText();
+          if (!/bestanden/.test(lint)) throw new Error('CSS-2-Prüfung: ' + lint);
+          const ft = await designer.frameLocator('#export-frame').locator('body').innerText();
+          for (const s of ['DHL Logistics', '*1007', 'SE - SWEDEN', '10 Days Net']) if (!ft.includes(s)) throw new Error('fehlt: ' + s);
+          await designer.waitForTimeout(500);
+          await designer.screenshot({ path: path.join(OUT, '8-connector-html-ifs-layout.png') });
+          fs.writeFileSync(path.join(OUT, 'export-ifs-layout.html'), await designer.evaluate(() => document.getElementById('export-frame').srcdoc));
+          await designer.click('[data-pv="edit"]');
+        });
       }
       await step('Keine Skriptfehler', async () => {
         if (errors.length) throw new Error(errors.join('\n'));

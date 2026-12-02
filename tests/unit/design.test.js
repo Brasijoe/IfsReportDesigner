@@ -1,0 +1,134 @@
+// Design-JSON: Daten-JSON, Ausdrücke, XPath-Umsetzung, .rdl-Import, Renderer, Schema.
+import { parseXml, normalizeReportXml, createEvaluator } from '/src/lib/xml-utils.js';
+import { parseXsd, generateSample } from '/src/lib/xsd-sample.js';
+import { shapeFromModel, xmlToJson, listPaths } from '/src/lib/data-json.js';
+import { createExpressionEngine, parse, pathsOf, quote } from '/src/lib/expr.js';
+import { createXPathConverter } from '/src/lib/xpath-convert.js';
+import { importRdl } from '/src/lib/rdl-import.js';
+import { createDesignRenderer } from '/src/lib/design-render.js';
+import { createRenderer } from '/src/lib/rdl-render.js';
+import { validateDesign } from '/src/lib/design-schema.js';
+
+const fx = (f) => fetch('/tests/fixtures/' + f).then((r) => r.text());
+const demo = async () => {
+  const model = parseXsd(await fx('demo.xsd'));
+  const shape = shapeFromModel(model);
+  const { doc } = normalizeReportXml(await fx('demo-full.xml'), { reportId: 'DEMO_INVOICE_REP', namespace: model.targetNamespace });
+  return { model, shape, doc, data: xmlToJson(doc, shape), rdl: parseXml(await fx('demo.rdl')) };
+};
+
+test('Daten-JSON: Abschnitte, Listen per Schema, leere Werte', async () => {
+  const { data } = await demo();
+  eq(data.report, 'DEMO_INVOICE_REP');
+  eq(data.data.INVOICE_NO, 'INV-42');
+  eq(Array.isArray(data.data.LINES), true, 'LINES ist Liste');
+  eq(data.data.LINES.map((l) => l.ITEM), ['Widget', 'Gadget']);
+  eq(data.labels.REPORT_TEXTS.TITLE, 'Invoice');
+  eq(Array.isArray(data.labels.ATTRIBUTE_DISPLAY_TEXTS.LINES), false, 'Beschriftungen keine Liste');
+  eq(data.labels.ATTRIBUTE_DISPLAY_TEXTS.LINES.LINE.QTY, 'Qty');
+  const paths = listPaths(data).map((p) => p.path);
+  ok(paths.includes('data.LINES[].AMOUNT'), 'Pfad data.LINES[].AMOUNT');
+});
+
+test('Daten-JSON: ohne Schema geraten, Archiv-Variablen als Map', () => {
+  const doc = parseXml('<X_REQUEST><X><A>1</A><L><I><V>a</V></I><I><V>b</V></I></L><N xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:nil="1"/></X><X_ARCHIVE_VARIABLES><VARIABLE><NAME>rhSysLogo</NAME><VALUE>logo.gif</VALUE></VARIABLE></X_ARCHIVE_VARIABLES></X_REQUEST>');
+  const j = xmlToJson(doc);
+  eq(j.data.A, '1');
+  eq(j.data.L.map((x) => x.V), ['a', 'b']);
+  eq(j.data.N, null);
+  eq(j.variables, { rhSysLogo: 'logo.gif' });
+});
+
+test('Ausdrücke: Pfade, Zeilen-Scope, Filter, Funktionen, Vergleiche', () => {
+  const E = createExpressionEngine();
+  const root = { data: { NO: '7', AMT: '0', L: [{ N: 'a', Q: '2' }, { N: 'b', Q: '3' }], E: [], S: null }, labels: { T: 'x,y,z' }, variables: { logo: 'l.gif' } };
+  const ctx = { root, item: null, aliases: {} };
+  eq(E.string('data.NO', ctx), '7');
+  eq(E.string("concat('Nr ', data.NO)", ctx), 'Nr 7');
+  eq(E.value('count(data.L)', ctx), 2);
+  eq(E.value('sum(data.L.Q)', ctx), 5);
+  eq(E.string("data.L[N == 'b'].Q", ctx), '3');
+  eq(E.string('data.L[1].N', ctx), 'b');
+  eq(E.string('item(labels.T, 2)', ctx), 'z');
+  eq(E.boolean('data.AMT != 0', ctx), false);
+  eq(E.boolean("data.S == ''", ctx), true);
+  eq(E.boolean('count(data.E) > 0', ctx), false);
+  eq(E.boolean("data.L.N == 'b'", ctx), true, 'Liste: irgendein Element');
+  eq(E.boolean("!(data.NO == '7') || data.NO > 5 && true", ctx), true);
+  const row = { ...ctx, item: root.data.L[0], aliases: { LINE: root.data.L[0] } };
+  eq(E.string("concat(N, '/', LINE.Q, '/', data.NO)", row), 'a/2/7');
+  eq(E.string('if(Q > 1, upper(N), \'-\')', row), 'A');
+  eq(pathsOf('concat(data.NO, LINE.Q)'), ['data.NO', 'LINE.Q']);
+  eq(E.string(quote("it's"), ctx), "it's");
+  let err = null;
+  try { parse('data.(x'); } catch (e) { err = e; }
+  ok(err, 'Syntaxfehler erkannt');
+});
+
+test('XPath → Ausdruck: absolut, relativ in Wiederholung, Beschriftungen, Variablen, Funktionen', async () => {
+  const { shape } = await demo();
+  const c = createXPathConverter({ shape, reportId: 'DEMO_INVOICE_REP' });
+  const R = ['DEMO_INVOICE_REP_REQUEST'];
+  eq(c.toExpr('/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO', R), 'data.INVOICE_NO');
+  eq(c.toExpr("tns:DEMO_INVOICE_REP/tns:SHOW_NOTE = 'TRUE'", R), "data.SHOW_NOTE == 'TRUE'");
+  eq(c.toExpr('vldtstr:strCase(1,/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP_TRANSLATIONS/tns:REPORT_TEXTS/tns:FOOTER_TITLES)', R), 'item(labels.REPORT_TEXTS.FOOTER_TITLES, 1)');
+  eq(c.toExpr("concat('Page ', vldtstr:pageNumber(), ' (', vldtstr:totalPages(), ')')", R), "concat('Page ', pageNumber(), ' (', totalPages(), ')')");
+  const rep = c.repeatOf('/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:LINES/tns:LINE', R);
+  eq([rep.source, rep.as], ['data.LINES', 'LINE']);
+  const sc = [{ xml: rep.xml, depth: rep.xml.length, as: rep.as }];
+  eq(c.toExpr('tns:ITEM', rep.xml, sc), 'ITEM');
+  eq(c.toExpr('../../tns:TOTAL > 0', rep.xml, sc), 'data.TOTAL > 0');
+  eq(c.toExpr('count(../tns:LINE)', rep.xml, sc), 'count(data.LINES)');
+  eq(c.toExpr("count(/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:LINES/tns:LINE[tns:QTY > 1 and tns:ITEM != ''])", R), "count(data.LINES[QTY > 1 && ITEM != ''])");
+  eq(c.toExpr('string-length(tns:DEMO_INVOICE_REP/tns:CUSTOMER) = 0 or (1 + 2) * 3 > 4', R), 'len(data.CUSTOMER) == 0 || (1 + 2) * 3 > 4');
+  // Archiv-Variablen
+  const cv = createXPathConverter({ shape: null, reportId: 'X' });
+  eq(cv.toExpr("/X_REQUEST/X_ARCHIVE_VARIABLES/VARIABLE[NAME='rhSysLogo']/VALUE", ['X_REQUEST']), 'variables.rhSysLogo');
+  let err = null;
+  try { c.toExpr('//tns:ITEM', R); } catch (e) { err = e; }
+  ok(err && /nicht unterstützt/.test(err.message), '"//" wird abgelehnt');
+});
+
+test('Import .rdl → Design-JSON: alles umgesetzt, Schema gültig', async () => {
+  const { shape, rdl } = await demo();
+  const { design, warnings, stats } = importRdl(rdl, { shape, layoutName: 'DemoInvoiceRep.rdl' });
+  eq(warnings, []);
+  eq(stats.converted, stats.expressions);
+  eq(design.format, 'rd-design/1');
+  eq(design.report.id, 'DEMO_INVOICE_REP');
+  const tables = JSON.stringify(design).match(/"repeat":\{[^}]*\}/g);
+  eq(tables, ['"repeat":{"source":"data.LINES","as":"LINE"}']);
+  eq(validateDesign(design), []);
+  // Prüfung schlägt bei kaputtem Design an
+  const bad = JSON.parse(JSON.stringify(design));
+  bad.body.elements.push({ id: 'x1', type: 'text', value: 'data.(' });
+  bad.areas[Object.keys(bad.areas)[0]].elements.push({ id: 'x2', type: 'nope' });
+  const errs = validateDesign(bad);
+  ok(errs.some((e) => /Ausdruck/.test(e.message)), 'Ausdruck geprüft: ' + JSON.stringify(errs));
+  ok(errs.length >= 2, 'beide Fehler gefunden');
+});
+
+test('Renderer Design-JSON: gleicher Text wie der .rdl-Renderer (Demo)', async () => {
+  const { shape, rdl, doc, data } = await demo();
+  const { design } = importRdl(rdl, { shape });
+  const oldR = createRenderer({ evaluator: createEvaluator(doc), locale: 'en-US' });
+  const a = oldR.renderReport(rdl);
+  const newR = createDesignRenderer({ locale: 'en-US' });
+  const b = newR.render(design, data);
+  document.body.innerHTML = '';
+  document.body.append(a, b);
+  eq(b.innerText, a.innerText);
+  eq(newR.warnings, []);
+  for (const s of ['INV-42', 'Widget', '1,000.00', '(1,234.50)', 'Page 1 (1)']) ok(b.innerText.includes(s), 'fehlt ' + s);
+  ok(!b.innerText.includes('Hidden note'), 'Bedingung angewendet');
+  const line = [...newR.registry.values()].find((r) => r.el.value === 'ITEM');
+  eq(line.count, 2);
+  eq(line.scopes.map((s) => s.path), ['data.LINES[]']);
+  // Beispieldaten aus dem Schema
+  const model = parseXsd(await fx('demo.xsd'));
+  const sample = normalizeReportXml(generateSample(model, { rows: 3 }), { reportId: 'DEMO_INVOICE_REP', namespace: model.targetNamespace }).doc;
+  const c = createDesignRenderer().render(design, xmlToJson(sample, shape));
+  document.body.innerHTML = '';
+  document.body.append(c);
+  eq(c.querySelectorAll('tbody tr.rd-repeat').length, 3);
+});
