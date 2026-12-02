@@ -283,6 +283,21 @@ try {
           for (const s of ['DHL Logistics', '*1007', 'SE - SWEDEN', '10 Days Net']) if (!ft.includes(s)) throw new Error('fehlt: ' + s);
           await designer.waitForTimeout(500);
           await designer.screenshot({ path: path.join(OUT, '8-connector-html-ifs-layout.png') });
+          // Code-Ansicht: volle Panelbreite, auch bei schmalem Fenster
+          await designer.click('[data-pv="edit"]');
+          for (const [w, view] of [[1600, 'both'], [1280, 'html'], [1280, 'pdf'], [1000, 'html'], [1280, 'both']]) {
+            await designer.click(`[data-view="${view}"]`);
+            await designer.setViewportSize({ width: w, height: 900 });
+            await designer.waitForTimeout(200);
+            const m = await designer.evaluate(() => {
+              const tb = document.querySelector('[data-tab-body="html"]');
+              const code = document.getElementById('hx-code');
+              return { tab: tb.clientWidth, code: code.clientWidth, side: document.getElementById('pane-side').clientWidth };
+            });
+            await designer.screenshot({ path: path.join(OUT, `9-html-tab-${w}-${view}.png`) });
+            if (m.code < m.tab - 40 || m.side < 280) throw new Error(`Breite ${w}, Ansicht ${view}: ` + JSON.stringify(m));
+          }
+          await designer.setViewportSize({ width: 1600, height: 1000 });
           fs.writeFileSync(path.join(OUT, 'export-ifs-layout.html'), await designer.evaluate(() => document.getElementById('export-frame').srcdoc));
           await designer.click('[data-pv="edit"]');
         });

@@ -10,10 +10,14 @@ body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .tb-field input[type=text] { width: 70px; padding: 4px 6px; }
 .d-msg:empty { display: none; }
 .d-msg { padding: 8px 14px 0; display: flex; flex-direction: column; gap: 6px; }
-.workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr 320px; }
-.workspace.view-html { grid-template-columns: 1fr 0 320px; }
+.workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 320px; }
+/* Feste Spalten: ausgeblendete Panes (display:none) dürfen das Seitenpanel nicht in eine 0-breite Spalte rutschen lassen */
+#pane-html { grid-column: 1; grid-row: 1; }
+#pane-pdf { grid-column: 2; grid-row: 1; }
+#pane-side { grid-column: 3; grid-row: 1; }
+.workspace.view-html { grid-template-columns: minmax(0, 1fr) 0 320px; }
 .workspace.view-html #pane-pdf { display: none; }
-.workspace.view-pdf { grid-template-columns: 0 1fr 320px; }
+.workspace.view-pdf { grid-template-columns: 0 minmax(0, 1fr) 320px; }
 .workspace.view-pdf #pane-html { display: none; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
 .pane-head { display: flex; gap: 8px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -40,7 +44,7 @@ body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .note-list { margin: 0; padding-left: 18px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .stat { display: flex; flex-wrap: wrap; gap: 6px; }
 .stat span { background: var(--surface-alt); border-radius: 999px; padding: 2px 9px; font-size: 11.5px; }
-@media (max-width: 1100px) { .workspace { grid-template-columns: 1fr 1fr; } .side { grid-column: 1 / -1; max-height: 40vh; border-top: 1px solid var(--line); } body { overflow: auto; height: auto; } }
+@media (max-width: 1100px) { .workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .workspace.view-html { grid-template-columns: minmax(0, 1fr) 0; } .workspace.view-pdf { grid-template-columns: 0 minmax(0, 1fr); } #pane-side.side { grid-column: 1 / -1; grid-row: 2; max-height: 40vh; border-top: 1px solid var(--line); } body { overflow: auto; height: auto; } }
 
 .edit-bar { padding: 6px 14px; background: var(--surface); }
 .edit-bar button { padding: 4px 11px; font-size: 12px; }
@@ -71,3 +75,5 @@ body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .export-frame { border: 0; background: #fff; box-shadow: 0 2px 16px rgba(0,0,0,.18); display: block; margin: 0 auto; }
 .pane-head .seg { align-self: center; }
 .pv-export .edit-bar button { opacity: .5; pointer-events: none; }
+#hx-code, #xml { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; overflow: visible; }
+.tab-body { min-width: 0; }

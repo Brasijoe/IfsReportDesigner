@@ -278,7 +278,7 @@ export function exportConnect(design, data, { locale = 'en-US', pageType = 'firs
 <title>${esc(title || (design.report && design.report.id) || 'Report')}</title>
 </head>
 <body>
-${body.outerHTML}
+${body.outerHTML.replace(/<(table|\/table|tr|\/tr|div)\b/g, '\n<$1').replace(/^\n/, '')}
 </body>
 </html>
 `;
