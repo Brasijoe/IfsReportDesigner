@@ -142,6 +142,9 @@ try {
         const t = await designer.locator('#inspect').innerText();
         if (!t.includes('/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO')) throw new Error('Inspektor: ' + t);
       });
+      await step('Designer: Logo aus IFS „Report Images“ statt Platzhalter', async () => {
+        await designer.waitForFunction(() => { const i = document.querySelector('#paper img.rd-img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 });
+      });
       await designer.screenshot({ path: path.join(OUT, '4-designer-demo.png') });
       await step('Designer: „Nur Beispiel“ füllt aus dem Schema', async () => {
         await designer.click('[data-data="sample"]');
@@ -166,6 +169,10 @@ try {
           await designer.waitForFunction(() => document.querySelector('#paper').innerText.includes('DHL Logistics'), null, { timeout: 20000 });
           const src = await designer.locator('#d-source').innerText();
           if (!/Daten-XML/.test(src)) throw new Error('Quelle: ' + src);
+          await designer.waitForFunction(() => { const i = document.querySelector('#paper .rd-head img.rd-img'); return i && i.naturalWidth > 0; }, null, { timeout: 10000 }).catch(async (e) => {
+            const info = await designer.$$eval('#paper .rd-graphic', (ns) => ns.slice(0, 3).map((n) => n.dataset.imgCandidates + ' ' + n.className + ' ' + n.innerHTML.slice(0, 80)));
+            throw new Error('Logo fehlt: ' + info.join(' | ') + ' unknown=' + mock.state.unknown.join(','));
+          });
           await designer.click('.tabs [data-tab="notes"]');
         });
         await designer.waitForTimeout(800);

@@ -191,7 +191,28 @@ export function createIfsApi(client, { pollMs = 1500, timeoutMs = 120000 } = {})
     return client.getBlob(`ReportArchive.svc/ArchiveDocumentSet(ResultKey=${Number(resultKey)},Id=${key(docId)})/Pdf`);
   }
 
+  // ---------- Bilder (Logos) ----------
+  // ReportImagesHandling.svc: ReportLogoSet (Key ImageName) für Logos wie IFSlogbw.gif,
+  // ReportImageSet (Key ReportId, ImageName) für Bilder eines Reports. Dateiinhalt: …/FileData.
+  async function listReportImages(reportId) {
+    const B = 'ReportImagesHandling.svc/';
+    const [logos, imgs] = await Promise.all([
+      client.get(`${B}ReportLogoSet?$select=ImageName&$top=500`).catch(() => ({ value: [] })),
+      client.get(`${B}ReportImageSet?$select=ReportId,ImageName&$filter=${encodeURIComponent(`ReportId eq ${q(reportId)}`)}&$top=500`).catch(() => ({ value: [] }))
+    ]);
+    const map = new Map();
+    for (const x of (imgs && imgs.value) || []) map.set(String(x.ImageName).toLowerCase(), `${B}ReportImageSet(ReportId=${key(x.ReportId)},ImageName=${key(x.ImageName)})/FileData`);
+    for (const x of (logos && logos.value) || []) {
+      const k = String(x.ImageName).toLowerCase();
+      if (!map.has(k)) map.set(k, `${B}ReportLogoSet(ImageName=${key(x.ImageName)})/FileData`);
+    }
+    return map;
+  }
+
+  const getImage = (path) => client.getBlob(path);
+
   return {
+    listReportImages, getImage,
     listReports, getReport, listLayouts, getLayout, getSchema,
     getOrderMetadata, orderReport, waitForArchive,
     getXml, getFullXml, latestPrintJob, getNoPrintoutPrinter, printToNoPrintout, getPdf

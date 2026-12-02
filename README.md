@@ -28,14 +28,14 @@ ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/ar
 ## Prototyp benutzen (Stand 0.2)
 
 1. `chrome://extensions` → Entwicklermodus → „Entpackte Erweiterung laden“ → diesen Ordner wählen. Icon klicken öffnet das Side Panel.
-2. **IAM-Client in IFS anlegen** (einmalig, Admin): IAM Client mit Client Credentials (Service-Account) und einem Service-Benutzer, dessen Permission Sets diese Projections erlauben: `ReportDefinitionsHandling`, `ReportArchive`, `PrintDialog` und die Report-Projections, die du ansehen willst (z. B. `CustomerOrderConfRep`), plus das Recht, die Reports zu bestellen.
+2. **IAM-Client in IFS anlegen** (einmalig, Admin): IAM Client mit Client Credentials (Service-Account) und einem Service-Benutzer, dessen Permission Sets diese Projections erlauben: `ReportDefinitionsHandling`, `ReportArchive`, `PrintDialog`, `ReportImagesHandling` und die Report-Projections, die du ansehen willst (z. B. `CustomerOrderConfRep`), plus das Recht, die Reports zu bestellen.
 3. Side Panel, Karte 1: Master-Passwort festlegen, IFS-Adresse eintragen, „Erkennen“ füllt den Realm, Client-ID und Secret eintragen. Gespeichert wird erst, wenn ein Token-Abruf klappt. Das Secret liegt nur verschlüsselt im Browser.
 4. Karte 2: Report suchen, Layout wählen (.rdl wird vorgewählt).
 5. Karte 3: Die Parameter des Reports erscheinen als Felder (aus dem `$metadata` der Report-Projection).
 6. Karte 4: „Report bestellen“ (oder einen vorhandenen ResultKey laden, oder „Nur Beispieldaten“). Mit dem Haken „IFS-PDF“ wird auf `NO_PRINTOUT` gedruckt: das liefert das IFS-PDF und das volle XML mit Beschriftungen.
 7. Der Designer-Tab zeigt das Layout als HTML neben dem IFS-PDF. Element anklicken zeigt XPath, Wert, Bedingung. Umschalter: IFS-Daten / + Beispielzeilen (leere Listen aus dem Schema füllen) / Nur Beispiel, Bedingungen anwenden oder Ausgeblendete zeigen, erste Seite / Folgeseite, Zahlenformat.
 
-Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Bilder als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.
+Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Logos aus IFS „Report Logos/Images“, Bilder aus der Media Library nur als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.
 
 ## Aufbau
 

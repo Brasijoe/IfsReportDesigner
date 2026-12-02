@@ -21,7 +21,7 @@ const savePrefs = () => {
   } catch { /* egal */ }
 };
 
-const S = { job: null, rdlDoc: null, rdlText: null, xsdModel: null, xsdError: null, pdfUrl: null, renderer: null, layoutInfo: null };
+const S = { images: null, imageUrls: new Map(), job: null, rdlDoc: null, rdlText: null, xsdModel: null, xsdError: null, pdfUrl: null, renderer: null, layoutInfo: null };
 
 function msg(kind, text) {
   const d = document.createElement('div');
@@ -119,6 +119,10 @@ async function loadAll(job) {
   } else {
     msg('warn', job.layoutName ? `„${job.layoutName}“ ist kein .rdl-Layout; die HTML-Vorschau ist nur für Report-Designer-Layouts möglich.` : 'Kein Layout gewählt.');
   }
+  S.images = null;
+  for (const u of S.imageUrls.values()) if (u) URL.revokeObjectURL(u);
+  S.imageUrls = new Map();
+  tasks.push(api.listReportImages(job.reportId).then((m) => (S.images = m)).catch(() => (S.images = new Map())));
   tasks.push(api.getSchema(job.reportId).then((t) => (S.xsdModel = parseXsd(t))).catch((e) => (S.xsdError = e.message)));
   if (job.hasPdf && job.resultKey) {
     $('pdf-info').textContent = 'lädt …';
@@ -206,6 +210,38 @@ function render() {
   if (unknownFns.size) data.notes.push(`Unbekannte IFS-Funktionen (leer dargestellt): ${[...unknownFns].join(', ')}.`);
   renderNotes(data.notes, r);
   renderFields(r);
+  loadImages();
+}
+
+/** Ersetzt Bild-Platzhalter durch die Bilder aus IFS (Report Logos / Report Images). */
+async function loadImages() {
+  if (!S.images || !S.images.size || !S.job) return;
+  const api = apiFor(S.job);
+  const nodes = [...$('paper').querySelectorAll('.rd-graphic[data-img-candidates]')].filter((n) => !n.dataset.imgDb);
+  let missing = 0;
+  for (const node of nodes) {
+    const names = JSON.parse(node.dataset.imgCandidates || '[]');
+    const name = names.find((n) => S.images.has(n.toLowerCase()));
+    if (!name) {
+      missing++;
+      node.title = 'In IFS nicht gefunden: ' + names.join(', ');
+      continue;
+    }
+    const k = name.toLowerCase();
+    if (!S.imageUrls.has(k)) {
+      S.imageUrls.set(k, api.getImage(S.images.get(k)).then((b) => URL.createObjectURL(b)).catch(() => null));
+    }
+    const url = await S.imageUrls.get(k);
+    if (!url || !node.isConnected) continue;
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = name;
+    img.className = 'rd-img';
+    node.textContent = '';
+    node.classList.add('rd-graphic-loaded');
+    node.appendChild(img);
+  }
+  if (missing) console.info(`[RD] ${missing} Bild(er) in IFS nicht gefunden`);
 }
 
 paperClick();
@@ -292,7 +328,7 @@ function renderNotes(notes, r) {
   }
   const all = [...notes];
   if (r) for (const w of r.warnings) all.push(w.msg + (w.count > 1 ? ` (${w.count}×)` : ''));
-  all.push('Vorschau ohne echten Seitenumbruch: die rote Linie markiert die Seitenhöhe, gestrichelt = Seitenumbruch im Layout. Bilder sind Platzhalter.');
+  all.push('Vorschau ohne echten Seitenumbruch: die rote Linie markiert die Seitenhöhe, gestrichelt = Seitenumbruch im Layout. Logos kommen aus IFS (Report Logos/Images); Bilder aus der Datenbank (Media Library) sind Platzhalter.');
   const ul = document.createElement('ul');
   ul.className = 'note-list';
   for (const n of all) {

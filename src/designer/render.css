@@ -28,3 +28,5 @@
 .rd-inspect [data-rd-id]:hover { outline: 1px solid #0c65f4; outline-offset: -1px; cursor: pointer; }
 .rd-inspect .rd-selected { outline: 2px solid #0c65f4 !important; outline-offset: -1px; background-color: #bed7ff55; }
 .rd-inspect .rd-text.rd-empty { min-height: .9em; min-width: .6em; }
+.rd-graphic.rd-graphic-loaded { border: 0; background: none; display: block; }
+.rd-img { width: 100%; height: 100%; object-fit: contain; object-position: left top; display: block; }

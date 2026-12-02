@@ -117,6 +117,15 @@ export function createMockIfs({ fixtures, samplesDir }) {
       const pdf = m[1] === '388' && s && fs.existsSync(path.join(samplesDir, 'order-1007.pdf')) ? sample('order-1007.pdf') : f('demo.pdf');
       return route.fulfill({ status: 200, contentType: 'application/pdf', body: pdf });
     }
+    if (rest === 'ReportImagesHandling.svc/ReportLogoSet') return json(route, { value: [{ ImageName: 'IFSlogbw.gif' }] });
+    if (rest === 'ReportImagesHandling.svc/ReportImageSet') {
+      const rid = (/ReportId eq '([^']+)'/.exec(url.searchParams.get('$filter') || '') || [])[1];
+      return json(route, { value: rid === 'DEMO_INVOICE_REP' ? [{ ReportId: rid, ImageName: 'logo.gif' }] : [] });
+    }
+    if (/^ReportImagesHandling\.svc\/(ReportLogoSet\(ImageName='IFSlogbw\.gif'\)|ReportImageSet\(ReportId='DEMO_INVOICE_REP',ImageName='logo\.gif'\))\/FileData$/.test(rest)) {
+      state.images = (state.images || 0) + 1;
+      return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: f('demo-logo.gif') });
+    }
     state.unknown.push(method + ' ' + rest);
     return json(route, { error: { message: 'Mock kennt ' + rest + ' nicht' } }, 404);
   }

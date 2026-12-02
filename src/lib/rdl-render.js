@@ -180,10 +180,19 @@ export function createRenderer({ evaluator, locale = 'en-US', conditions = 'appl
         node.style.maxWidth = '100%';
         node.style.maxHeight = p.dynamic_image_on_DB === 'true' ? '1.5cm' : '4cm';
       }
+      // IFS löst ein Bild so auf: Wert von runtime_path (z. B. Firmenlogo aus ARCHIVE_VARIABLES),
+      // sonst fallback_path (PROCESSING_INFO/…/DEFAULT_LOGOTYPE), sonst die Design-Datei aus src.
+      // Die Dateien liegen in IFS unter "Report Images"/"Report Logos"; der Designer lädt sie nach.
       const runtime = p.runtime_path ? evalString(p.runtime_path, ctx) : '';
-      const src = runtime || p.src || '';
-      node.textContent = '🖼 ' + (src.split(/[\\/]/).pop() || 'Bild');
-      register(node, el, { data: p.runtime_path || p.image_bind_variable || null, value: src, note: 'Bilder werden in der Vorschau als Platzhalter gezeigt.' });
+      const fallback = p.fallback_path ? evalString(p.fallback_path, ctx) : '';
+      const base = (v) => String(v || '').split(/[\\/]/).pop().trim();
+      const candidates = [...new Set([runtime, fallback, p.src].map(base).filter(Boolean))];
+      const fromDb = p.dynamic_image_on_DB === 'true';
+      node.dataset.imgCandidates = JSON.stringify(candidates);
+      if (fromDb) node.dataset.imgDb = 'true';
+      const src = candidates[0] || '';
+      node.textContent = '🖼 ' + (fromDb ? 'Bild aus Datenbank' : src || 'Bild');
+      register(node, el, { data: p.runtime_path || p.image_bind_variable || null, value: candidates.join(' → '), note: fromDb ? 'Bild kommt in IFS per SQL aus der Datenbank (Media Library); die Vorschau zeigt einen Platzhalter.' : 'Bild aus IFS „Report Logos“ / „Report Images“ (erster gefundener Name).' });
       return node;
     });
     return r && r.node;

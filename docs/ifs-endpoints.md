@@ -41,3 +41,17 @@ Aus `$metadata` liest die Extension generisch: die gebundene Action `…_OrderRe
 | PDF | `GET ReportArchive.svc/MultipleDocuments(ResultKey=N)` → Dokument-Id → `GET ReportArchive.svc/ArchiveDocumentSet(ResultKey=N,Id='…')/Pdf` |
 
 **Beschriftungen/Übersetzungen:** Das Layout liest sie aus `<REPORT>_REQUEST/<REPORT>_TRANSLATIONS`. Diese Sektion (und die `_REQUEST`-Hülle mit Namespace `urn:ifsworld-com:<report_id>`) liefert nur `GetFullXml` eines Druckauftrags. „Save XML Data“ (`GetXml`) enthält nur die Daten. Ohne Druck setzt die Vorschau Platzhalter aus den Elementnamen des Schemas ein.
+
+## Bilder und Logos
+Das `.rdl` beschreibt ein Bild (`external-graphic`) mit drei Quellen, in dieser Reihenfolge:
+1. `runtime_path`: XPath, z. B. auf `…_ARCHIVE_VARIABLES/VARIABLE[NAME='rhSysLogo']/VALUE` (Firmenlogo, falls gesetzt)
+2. `fallback_path`: XPath auf `PROCESSING_INFO/PROCESSING_ATTRIBUTES/DEFAULT_LOGOTYPE` (z. B. `IFSlogbw.gif`)
+3. `src`: Datei zur Entwurfszeit (z. B. `order/customer_order_conf_rep/ifslogbw.gif`)
+
+Im XML steht also nur der **Dateiname**, nicht das Bild. Die Dateien liegen in IFS unter `ReportImagesHandling.svc`:
+| Zweck | Aufruf |
+|---|---|
+| Logos | `GET ReportImagesHandling.svc/ReportLogoSet?$select=ImageName` → `ReportLogoSet(ImageName='…')/FileData` |
+| Bilder eines Reports | `GET ReportImagesHandling.svc/ReportImageSet?$filter=ReportId eq '…'` → `ReportImageSet(ReportId='…',ImageName='…')/FileData` |
+
+Der Designer nimmt den ersten Namen, der dort existiert (Groß-/Kleinschreibung egal). Bilder mit `dynamic_image_on_DB` (SQL auf die Media Library, z. B. Artikelbilder) bleiben in der Vorschau Platzhalter. Der IAM-Client braucht dafür zusätzlich `ReportImagesHandling`.
