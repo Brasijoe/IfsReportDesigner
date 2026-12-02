@@ -19,6 +19,10 @@ Inoffizielles Add-on: Browser-Extension (Chrome/Edge, Manifest V3, Side Panel), 
 
 Noch kein Bearbeiten, keine KI, kein Flow.
 
+Grundregeln:
+- **Generisch:** Der Designer funktioniert für jeden Report. Keine report-spezifische Logik im Code; Keys, Schema und Layout werden aus IFS gelesen.
+- **Drucken immer auf `NO_PRINTOUT`:** Testdrucke der Extension erzeugen nur einen Archiv-Eintrag (XML/PDF) und gehen nie an einen echten Drucker.
+
 ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/artifact/EnjxpjUwSo7kTRd5MdVArA)
 
 ## Entwicklung
