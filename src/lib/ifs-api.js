@@ -126,6 +126,12 @@ export function createIfsApi(client, { pollMs = 1500, timeoutMs = 120000 } = {})
     });
   }
 
+  /** Jüngster Archiv-Eintrag eines Reports (für Beschriftungen ohne neue Bestellung). */
+  async function latestArchiveForReport(reportId) {
+    const r = await client.get(`ReportArchive.svc/ArchiveSet?$filter=${encodeURIComponent(`ReportId eq ${q(reportId)}`)}&$orderby=ResultKey desc&$top=1`);
+    return (r && r.value && r.value[0]) || null;
+  }
+
   async function readXmlVirtual(objkey) {
     return client.getText(`ReportArchive.svc/XmlVirtualset(Objkey=${key(objkey)})/FileData`);
   }
@@ -214,7 +220,7 @@ export function createIfsApi(client, { pollMs = 1500, timeoutMs = 120000 } = {})
   return {
     listReportImages, getImage,
     listReports, getReport, listLayouts, getLayout, getSchema,
-    getOrderMetadata, orderReport, waitForArchive,
+    getOrderMetadata, orderReport, waitForArchive, latestArchiveForReport,
     getXml, getFullXml, latestPrintJob, getNoPrintoutPrinter, printToNoPrintout, getPdf
   };
 }

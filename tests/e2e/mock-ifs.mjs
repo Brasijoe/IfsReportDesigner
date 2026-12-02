@@ -86,11 +86,16 @@ export function createMockIfs({ fixtures, samplesDir }) {
       state.orderEtag = req.headers()['if-match'];
       return json(route, { ResultKey: 500, ScheduleJobId: null, RenderingCompleted: false });
     }
+    if (rest === 'ReportArchive.svc/ArchiveSet' && /ReportId eq/.test(url.searchParams.get('$filter') || '')) {
+      const rid = /ReportId eq '([^']+)'/.exec(url.searchParams.get('$filter'))[1];
+      return json(route, { value: rid === 'DEMO_INVOICE_REP' ? [{ ResultKey: 500, ReportId: rid }] : [] });
+    }
     if (rest === 'ReportArchive.svc/ArchiveSet') return json(route, { value: [{ ResultKey: Number(/ResultKey eq (\d+)/.exec(url.searchParams.get('$filter'))[1]) }] });
     if (rest === 'PrintDialog.svc/NoPrintoutSet') return json(route, { value: [{ PrinterId: 'NO_PRINTOUT', Description: 'No Printout' }] });
     if (rest === 'PrintDialog.svc/ReportPrintRequest') {
       const b = JSON.parse(body);
       state.printed.add(Number(b.ResultKey));
+      state.printCount = (state.printCount || 0) + 1;
       state.polls = 0;
       return route.fulfill({ status: 204 });
     }
@@ -98,11 +103,12 @@ export function createMockIfs({ fixtures, samplesDir }) {
       const rk = Number(/ResultKey eq (\d+)/.exec(url.searchParams.get('$filter'))[1]);
       if (!state.printed.has(rk)) return json(route, { value: [] });
       state.polls++;
-      return json(route, { value: [{ PrintJobId: rk + 400, ResultKey: rk, Status: state.polls < 2 ? 'Working' : 'Complete' }] });
+      // jeder Druck = neuer Druckauftrag (900, 1900, 2900 …)
+      return json(route, { value: [{ PrintJobId: rk + 400 + 1000 * ((state.printCount || 1) - 1), ResultKey: rk, Status: state.polls < 2 ? 'Working' : 'Complete' }] });
     }
     if (rest === 'ReportArchive.svc/GetFullXml') {
       const id = JSON.parse(body).PrintJobId;
-      if (id === 900) return json(route, { value: 'XFULL' });
+      if (id % 1000 === 900) return json(route, { value: 'XFULL' });
       return json(route, { error: { message: 'Kein volles XML (Mock)' } }, 400);
     }
     if (rest === 'ReportArchive.svc/GetXml') return json(route, { value: 'XDATA-' + JSON.parse(body).ResultKey });

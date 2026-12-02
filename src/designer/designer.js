@@ -186,9 +186,85 @@ async function loadAll(job) {
   }
   await Promise.all(tasks);
   S.shape = S.xsdModel ? shapeFromModel(S.xsdModel) : null;
+  S.lang = job.langCode || 'en';
+  $('t-lang').value = S.lang;
+  if (job.xmlKind === 'full' && job.xml) {
+    // Volles XML enthält die echten Beschriftungen: für diesen Report und diese Sprache merken
+    const labels = extractLabels(job.xml);
+    if (labels) await dstore.setLabels(hostOf(job), job.reportId, S.lang, labels, `Druckauftrag ${job.printJobId || '?'}`).catch(() => {});
+  }
+  await loadLabelCache();
   await initDesign();
   render();
 }
+
+// ---------- Beschriftungen (Report-Texte) ----------
+// Sie stehen nur im vollen XML eines Druckauftrags (_TRANSLATIONS), sind aber je Report und Sprache
+// konstant. Einmal geholt, gelten sie für jedes Daten-XML und für Beispieldaten.
+const hostOf = (job) => new URL(job.baseUrl).host;
+function extractLabels(xmlText) {
+  try {
+    const { doc } = normalizeReportXml(xmlText, { reportId: S.job.reportId, namespace: S.xsdModel && S.xsdModel.targetNamespace });
+    const has = Array.from(doc.documentElement.children).some((c) => c.localName === `${S.job.reportId}_TRANSLATIONS`);
+    if (!has) return null;
+    return xmlToJson(doc, S.shape).labels || null;
+  } catch {
+    return null;
+  }
+}
+async function loadLabelCache() {
+  S.labels = await dstore.getLabels(hostOf(S.job), S.job.reportId, S.lang).catch(() => null);
+}
+function applyLabels() {
+  if (S.labels && S.labels.labels) {
+    S.dataJson.labels = JSON.parse(JSON.stringify(S.labels.labels));
+    S.labelState = 'ifs';
+  } else if (S.job.xmlKind === 'full' && prefs.data !== 'sample') {
+    S.labelState = 'other';
+  } else S.labelState = 'placeholder';
+  const pill = $('lbl-state');
+  pill.className = 'pill ' + (S.labelState === 'ifs' ? 'ok' : 'warn');
+  pill.textContent = S.labelState === 'ifs' ? `echt (${S.lang})` : S.labelState === 'other' ? `aus XML (${S.job.langCode})` : 'Platzhalter';
+  pill.title = S.labelState === 'ifs' ? `Aus IFS, ${S.labels.source}, ${new Date(S.labels.savedAt).toLocaleString()}` : S.labelState === 'other' ? 'Beschriftungen aus dem vollen XML in dessen Sprache' : 'Aus den Elementnamen gebildet. „Aus IFS holen“ lädt die echten Texte.';
+}
+$('t-lang').addEventListener('change', async () => {
+  if (!S.job) return;
+  S.lang = $('t-lang').value.trim() || S.job.langCode || 'en';
+  await loadLabelCache();
+  render();
+});
+$('lbl-fetch').addEventListener('click', async () => {
+  if (!S.job) return;
+  const btn = $('lbl-fetch');
+  const lang = ($('t-lang').value.trim() || S.job.langCode || 'en');
+  const api = apiFor(S.job);
+  btn.disabled = true;
+  const old = btn.textContent;
+  try {
+    if (!S.job.layoutName) throw new Error('Kein Layout gewählt; der Druck braucht ein Layout.');
+    btn.textContent = 'Archiv-Eintrag suchen …';
+    let rk = S.job.resultKey;
+    if (!rk) {
+      const a = await api.latestArchiveForReport(S.job.reportId);
+      if (!a) throw new Error('Kein Archiv-Eintrag für diesen Report. Einmal im Side Panel „Report bestellen“, danach geht es.');
+      rk = a.ResultKey;
+    }
+    btn.textContent = 'Druck auf NO_PRINTOUT …';
+    const pj = await api.printToNoPrintout({ resultKey: rk, layoutName: S.job.layoutName, langCode: lang, numberFormatting: prefs.locale || 'en-US' });
+    btn.textContent = 'Volles XML holen …';
+    const labels = extractLabels(await api.getFullXml(pj.PrintJobId));
+    if (!labels) throw new Error('Das volle XML enthält keine Beschriftungen.');
+    await dstore.setLabels(hostOf(S.job), S.job.reportId, lang, labels, `ResultKey ${rk}, Druckauftrag ${pj.PrintJobId}`);
+    S.lang = lang;
+    await loadLabelCache();
+    render();
+  } catch (e) {
+    msg('error', 'Beschriftungen nicht geholt: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+});
 
 async function initDesign() {
   const job = S.job;
@@ -240,7 +316,7 @@ function buildData() {
   if (mode === 'sample') {
     if (!S.xsdModel) throw new Error('Beispieldaten brauchen das Schema (.xsd), das nicht geladen werden konnte' + (S.xsdError ? ': ' + S.xsdError : '.'));
     const doc = generateSample(S.xsdModel, { rows: prefs.rows });
-    notes.push(`Beispieldaten aus ${reportId}.xsd, ${prefs.rows} Zeile(n) je Liste. Beschriftungen sind aus den Elementnamen gebildet.`);
+    notes.push(`Beispieldaten aus ${reportId}.xsd, ${prefs.rows} Zeile(n) je Liste.`);
     return { doc: normalizeReportXml(doc, { reportId, namespace: ns }).doc, notes };
   }
   const { doc, wrapped } = normalizeReportXml(job.xml, { reportId, namespace: ns });
@@ -272,6 +348,7 @@ function render() {
   }
   S.xmlDoc = data.doc;
   S.dataJson = xmlToJson(data.doc, S.shape);
+  applyLabels();
   showData();
   paper.style.zoom = prefs.zoom / 100;
   if (prefs.src === 'rdl') renderRdl(data);
@@ -319,7 +396,7 @@ function renderDesign(data) {
     updateEditBar();
     return;
   }
-  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', conditions: prefs.cond });
+  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', conditions: prefs.cond, markLabels: S.labelState === 'placeholder' });
   const t0 = performance.now();
   try {
     paper.appendChild(r.render(S.design, S.dataJson, { pageType: prefs.page }));
@@ -763,6 +840,7 @@ function showProps() {
     if (e.value && isLiteral(e.value)) {
       form.append(input('Text', litValue(e.value), (v) => change((x) => (x.value = quote(v))), { area: true }));
     }
+    if (S.labelState === 'placeholder' && /(^|[^\w.])labels\./.test(e.value || '')) form.append(el('div', { class: 'msg warn' }, 'Beschriftung ist ein Platzhalter (aus dem Elementnamen). Oben „Beschriftungen: Aus IFS holen“ lädt die echten Texte in der gewählten Sprache.'));
     form.append(input('Wert (Ausdruck)', e.value || '', (v) => change((x) => (x.value = v.trim() || "''")), {
       area: true, check: exprCheck(true), list: 'dl-paths',
       tip: "Datenfeld wie data.ORDER_NO, Text in Hochkommas 'Text', Funktionen wie concat(a, ' ', b), count(liste), if(bedingung, a, b). Tab „Felder“ fügt Pfade per Klick ein."

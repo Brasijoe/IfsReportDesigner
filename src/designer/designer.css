@@ -77,3 +77,5 @@ body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 .pv-export .edit-bar button { opacity: .5; pointer-events: none; }
 #hx-code, #xml { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; overflow: visible; }
 .tab-body { min-width: 0; }
+.tb-field .small-btn { padding: 3px 10px; font-size: 12px; }
+.tb-field input#t-lang { width: 46px; padding: 4px 6px; }

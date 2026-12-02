@@ -30,7 +30,7 @@ export function applyFormat(raw, fmt, locale) {
   return raw;
 }
 
-export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', inspect = true, doc = document } = {}) {
+export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', inspect = true, markLabels = false, doc = document } = {}) {
   const engine = createExpressionEngine();
   const warnings = new Map();
   const registry = new Map();
@@ -108,6 +108,10 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
       const shown = applyFormat(raw, el.format, locale);
       node.textContent = shown;
       if (!shown) node.classList.add('rd-empty');
+      if (markLabels && /(^|[^\w.])labels\./.test(el.value || '')) {
+        node.classList.add('rd-ph');
+        node.title = 'Platzhalter: echte Beschriftung fehlt (Beschriftungen holen)';
+      }
       register(node, el, { value: shown, raw }, ctx);
       return node;
     });

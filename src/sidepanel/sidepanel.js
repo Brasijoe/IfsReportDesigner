@@ -374,7 +374,7 @@ async function fetchDataForResult(resultKey, s) {
       job.xml = await api.getFullXml(jobRec.PrintJobId);
       job.xmlKind = 'full';
     } catch (e) {
-      s.step('Volles XML nicht verfügbar, hole Daten-XML');
+      s.step(`Volles XML nicht verfügbar (${e.message}), hole Daten-XML ohne Beschriftungen`);
       job.xml = await api.getXml(resultKey);
       job.xmlKind = 'data';
     }

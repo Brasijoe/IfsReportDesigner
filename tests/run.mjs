@@ -253,9 +253,27 @@ try {
         await designer.waitForFunction(() => { const i = document.querySelector('#paper img.rd-img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 });
       });
       await designer.screenshot({ path: path.join(OUT, '4-designer-demo.png') });
-      await step('Designer: „Nur Beispiel“ füllt aus dem Schema', async () => {
+      await step('Designer: „Nur Beispiel“ füllt aus dem Schema, echte Beschriftungen bleiben (gemerkt)', async () => {
         await designer.click('[data-data="sample"]');
         await designer.waitForFunction(() => document.querySelectorAll('#paper tbody tr.rd-repeat').length === 3);
+        const pill = await designer.locator('#lbl-state').innerText();
+        if (!/echt \(en\)/.test(pill)) throw new Error('Beschriftungen: ' + pill);
+        if (!(await designer.locator('#paper').innerText()).includes('Invoice Number:')) throw new Error('echte Beschriftung fehlt');
+      });
+      await step('Beschriftungen: andere Sprache = Platzhalter markiert, „Aus IFS holen“ lädt sie', async () => {
+        await designer.fill('#t-lang', 'de');
+        await designer.press('#t-lang', 'Enter');
+        await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'Platzhalter');
+        if (!(await designer.locator('#paper .rd-ph').count())) throw new Error('Platzhalter nicht markiert');
+        const before = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).length;
+        await designer.click('#lbl-fetch');
+        await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (de)', null, { timeout: 15000 }).catch(async (e) => { throw new Error((await designer.locator('#d-msg').innerText()) + ' | ' + (await designer.locator('#lbl-state').innerText()) + ' | ' + mock.log.slice(-5).map((l) => l.method + ' ' + l.path).join(' ; ')); });
+        const prints = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).map((l) => JSON.parse(l.body));
+        if (prints.length !== before + 1 || prints[prints.length - 1].LanguageCode !== 'de' || prints[prints.length - 1].LogicalPrinter !== 'No Printout') throw new Error('Druck: ' + JSON.stringify(prints.slice(-1)));
+        if (await designer.locator('#paper .rd-ph').count()) throw new Error('Markierung bleibt');
+        await designer.fill('#t-lang', 'en');
+        await designer.press('#t-lang', 'Enter');
+        await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (en)');
       });
       await step('Designer: „Ausgeblendete zeigen“ markiert bedingte Elemente', async () => {
         await designer.click('[data-data="ifs"]');
