@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Report Designer – Flow</title>
+  <link rel="stylesheet" href="../ui/base.css">
+  <link rel="stylesheet" href="flow.css">
+</head>
+<body>
+  <header class="app-head">
+    <div class="logo">R</div>
+    <div class="grow">
+      <h1>Novacura Flow</h1>
+      <div class="small muted">Flows und Module für Reports anlegen. Es wird nur Neues angelegt und gespeichert; Flows committest du selbst im Flow-Designer.</div>
+    </div>
+    <span id="flow-pill" class="pill">kein Flow-Token</span>
+  </header>
+
+  <main class="cards wide">
+    <!-- 1. Verbindung -->
+    <section class="card" id="card-flow">
+      <div class="card-head">
+        <span class="num">1</span><h2>Verbindung zu Flow</h2>
+        <span class="info-tip right" tabindex="0"><span class="tip">Die Extension nutzt deine Anmeldung im Flow-Designer: Sie liest den Token mit, den build.novacura.com bei jedem Aufruf mitschickt. Er bleibt nur für diese Browser-Sitzung gespeichert und geht nur an build.novacura.com.</span></span>
+      </div>
+      <div id="flow-hint" class="msg info">Öffne den <a href="https://build.novacura.com" target="_blank" rel="noopener">Flow-Designer</a> in diesem Browser und klicke dort einmal irgendwo (z. B. ein Package öffnen). Danach hier „Aktualisieren“.</div>
+      <div class="grid2">
+        <div class="field"><label for="f-org">Organisation</label><select id="f-org"></select></div>
+        <div class="field"><label for="f-pkg">Package <span class="info-tip" tabindex="0"><span class="tip">Report-Flows und Test-Apps kommen in ein eigenes Package. Erkennungszeichen in der Beschreibung: [rd role=…].</span></span></label><select id="f-pkg"></select></div>
+      </div>
+      <div class="actions">
+        <button class="secondary" id="flow-refresh">Aktualisieren</button>
+        <button class="ghost" id="pkg-new">Neues Package „IFS Report Designer“</button>
+      </div>
+      <div id="pkg-confirm" class="msg warn" hidden>Package „<b id="pkg-new-name"></b>“ in dieser Organisation anlegen? <button id="pkg-new-yes" class="small-btn">Ja, anlegen</button> <button id="pkg-new-no" class="ghost small-btn">Abbrechen</button></div>
+      <div id="flow-msg"></div>
+    </section>
+
+    <!-- 2. Testblatt -->
+    <section class="card is-disabled" id="card-test">
+      <div class="card-head">
+        <span class="num">2</span><h2>CSS2-Testblatt (Renderer prüfen)</h2>
+        <span class="info-tip right" tabindex="0"><span class="tip">Legt eine neue App an: ein Script-Step rendert 6 Test-PDFs mit FileSystem.convertHtmlToPdf (position: fixed, thead, Umbrüche, Schriften/CSS, 500 Zeilen, Seiten einzeln + mergePdfs), ein User-Step zeigt sie an. Kein IFS-Zugriff, nichts wird committet.</span></span>
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="t-conn">File-System-Connector</label><select id="t-conn"></select></div>
+        <div class="field"><label for="t-name">Name der neuen App</label><input id="t-name" type="text"></div>
+      </div>
+      <div class="actions">
+        <button id="t-create">Test-App anlegen</button>
+        <button class="secondary" id="t-copy">Script kopieren</button>
+      </div>
+      <div id="t-msg"></div>
+      <details>
+        <summary>Testfälle im Browser ansehen (Chrome-Darstellung zum Vergleich)</summary>
+        <div class="variants" id="t-variants"></div>
+        <iframe id="t-frame" title="Vorschau Testfall"></iframe>
+      </details>
+    </section>
+  </main>
+  <script type="module" src="flow.js"></script>
+</body>
+</html>
