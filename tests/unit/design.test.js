@@ -210,3 +210,21 @@ test('Wert-Assistent: Regeln und Zusammensetzen werden zu Ausdrücken', async ()
   eq(E.string(ruleToExpr({ ...join, skipEmpty: false }), ctx), ', Bern, CH');
   eq(validateDesign({ format: 'rd-design/1', report: { id: 'X' }, page: { width: '21cm', height: '29.7cm' }, pages: { first: ['page-body'] }, areas: {}, body: { elements: [{ id: 'e1', type: 'text', value: ruleToExpr(join), rule: join }] } }), []);
 });
+
+test('Felder in Klartext: Namen aus IFS-Beschriftungen, sonst aus dem Elementnamen; Format raten', async () => {
+  const { buildFieldIndex, absKey, humanize, guessFormat } = await import('/src/lib/field-names.js');
+  const { data } = await demo();
+  const idx = buildFieldIndex(data);
+  eq(idx.get('data.INVOICE_NO').name, 'Invoice Number', 'Beschriftung ohne Doppelpunkt');
+  eq(idx.get('data.LINES.QTY').name, 'Qty');
+  eq(idx.get('data.LINES.QTY').labelPath, 'labels.ATTRIBUTE_DISPLAY_TEXTS.LINES.LINE.QTY');
+  eq(idx.get('data.CUSTOMER').name, 'Customer', 'ohne Beschriftung: aus dem Namen');
+  eq(idx.get('data.LINES.QTY').groupName, 'Lines');
+  eq(idx.itemName('data.LINES[]'), 'LINE');
+  eq(humanize('CUSTOMER_PO_NO'), 'Customer Po No');
+  eq(absKey('QTY', [{ as: 'LINE', path: 'data.LINES[]' }]), 'data.LINES.QTY');
+  eq(absKey("concat(a, 'b')"), null);
+  eq(guessFormat('2026-10-16T00:00:00').type, 'datetime');
+  eq(guessFormat('12.5').type, 'number');
+  eq(guessFormat('ACME'), null);
+});

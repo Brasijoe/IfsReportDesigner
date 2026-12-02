@@ -47,7 +47,7 @@ try {
     await ctx.route(`${IFS}/**`, mock.handler);
     const errors = [];
     ctx.on('page', (p) => {
-      p.on('pageerror', (e) => errors.push(e.message));
+      p.on('pageerror', (e) => errors.push(e.stack || e.message));
       p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
     });
     const sp = await ctx.newPage();
@@ -138,6 +138,7 @@ try {
         if (!/volles XML/.test(src)) throw new Error('Quelle: ' + src);
       });
       await step('Designer: Element anklicken zeigt den JSON-Ausdruck (aus XPath umgesetzt)', async () => {
+        await designer.check('#ed-pro'); // Ausdrücke sind nur im Profi-Modus sichtbar
         await designer.click('#paper .rd-text:has-text("INV-42")');
         await designer.waitForSelector('#inspect .props');
         const v = await designer.locator('#inspect textarea').last().inputValue().catch(() => '');
@@ -223,6 +224,8 @@ try {
         return res;
       };
       await step('Feld ins Layout ziehen: Einfügelinie unten, darunter liegende Elemente rücken nach, Rückgängig', async () => {
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.uncheck('#fields .fhead input[type=checkbox]');
         const target = designer.locator('#paper .rd-text:has-text("Nr. INV-42")');
         const tb = await target.boundingBox();
         const below = designer.locator('#paper .rd-text:has-text("Customer: ACME Ltd")');
@@ -255,6 +258,65 @@ try {
         if (!vals.includes('ITEM')) throw new Error('Ausdruck in der Zeile: ' + JSON.stringify(vals));
         await designer.click('#ed-undo');
       });
+      await step('Bausteine: mehrere Felder mit Beschriftung, Liste als Tabelle mit Summe', async () => {
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.check('#fields .fhead input[type=checkbox]');
+        await designer.fill('#fields-filter', '');
+        const p0 = await designer.locator('#paper').innerText();
+        const cnt = (t, s) => t.split(s).length - 1;
+        await designer.click('#fields .fieldrow:has(.x:text-is("data.CUSTOMER"))', { modifiers: ['Control'] });
+        await designer.click('#fields .fieldrow:has(.x:text-is("data.INVOICE_NO"))', { modifiers: ['Control'] });
+        if ((await designer.locator('#fields .fieldrow.picked').count()) !== 2) throw new Error('Mehrfachauswahl');
+        const head = designer.locator('#paper [data-rd-holder^="area:"]').first();
+        const hb = await head.boundingBox();
+        const row = designer.locator('#fields .fieldrow.picked').first();
+        const rb = await row.boundingBox();
+        await designer.mouse.move(rb.x + 20, rb.y + rb.height / 2);
+        await designer.mouse.down();
+        await designer.mouse.move(rb.x - 40, rb.y, { steps: 3 });
+        await designer.mouse.move(hb.x + hb.width * 0.55, hb.y + hb.height - 12, { steps: 8 });
+        await designer.mouse.move(hb.x + hb.width * 0.55 + 1, hb.y + hb.height - 12);
+        await designer.mouse.up();
+        await designer.waitForFunction((n) => document.getElementById('paper').innerText.split('ACME Ltd').length - 1 === n + 1, cnt(p0, 'ACME Ltd'), { timeout: 5000 }).catch(async () => {
+          await designer.screenshot({ path: path.join(OUT, 'fehler-designer.png') });
+          throw new Error('Mehrfach-Ablage: ' + (await designer.locator('#ed-status').innerText()) + ' | ' + (await designer.locator('#d-msg').innerText()) + ' | ' + errors.join(' / ') + ' | ' + (await designer.locator('#paper').innerText()).slice(0, 300));
+        });
+        const p1 = await designer.locator('#paper').innerText();
+        if (cnt(p1, 'Invoice Number') !== cnt(p0, 'Invoice Number') + 1) throw new Error('Beschriftung aus IFS fehlt: ' + p1.slice(0, 400));
+        if (cnt(p1, 'INV-42') !== cnt(p0, 'INV-42') + 1 || !/Customer\b/.test(p1.replace('Customer: ACME', ''))) throw new Error('Felder/Beschriftung fehlen');
+        const out = await designer.evaluate(() => [...document.querySelectorAll('#paper [data-rd-holder^="area:"]')].flatMap((h) => { const hb = h.getBoundingClientRect(); return [...h.children].filter((c) => c.dataset.rdAbs).filter((c) => c.getBoundingClientRect().bottom > hb.bottom + 1).map((c) => c.textContent); }));
+        if (out.length) throw new Error('Bereich nicht mitgewachsen, ragt heraus: ' + out.join(', '));
+        await designer.screenshot({ path: path.join(OUT, '15-bausteine-felder.png') });
+        await designer.click('#ed-undo');
+        // Liste als Tabelle: Überschrift „Lines“ unter die bestehende Tabelle ziehen
+        const sum = designer.locator('#fields details.fgroup.list > summary').first();
+        const sb = await sum.boundingBox();
+        const tb = await designer.locator('#paper table').last().boundingBox();
+        // HTML5-Drag per Ereignissen (Playwright beendet Drags von <summary> vorzeitig)
+        await designer.evaluate(({ x, y }) => {
+          const dt = new DataTransfer();
+          const src = document.querySelector('#fields details.fgroup.list > summary');
+          const body = document.querySelector('#paper [data-rd-holder="body"]');
+          const br = body.getBoundingClientRect();
+          x = br.left + 20;
+          y = br.bottom - 2;
+          const tgt = document.elementFromPoint(x, y) || body;
+          src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+          tgt.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: dt }));
+          tgt.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: dt }));
+          src.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+        }, { x: tb.x + 30, y: tb.y + tb.height + 8 });
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Summe'), null, { timeout: 5000 }).catch(async () => {
+          await designer.screenshot({ path: path.join(OUT, 'fehler-designer.png') });
+          throw new Error('Tabelle: ' + (await designer.locator('#ed-status').innerText()) + ' | ' + (await designer.locator('#d-msg').innerText()) + ' | ' + errors.join(' / ') + ' | ' + (await designer.locator('#paper').innerText()).slice(0, 600));
+        });
+        const p2 = await designer.locator('#paper').innerText();
+        if (cnt(p2, 'Widget') !== cnt(p0, 'Widget') + 1 || cnt(p2, 'Gadget') !== cnt(p0, 'Gadget') + 1) throw new Error('Tabellenzeilen: ' + p2);
+        if (!p2.includes('1,234.50')) throw new Error('Summe fehlt: ' + p2);
+        await designer.screenshot({ path: path.join(OUT, '16-bausteine-tabelle.png') });
+        await designer.click('#ed-undo');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Summe'));
+      });
       await step('Format übertragen: Rechtsklick „Format kopieren“, Klick überträgt, Esc beendet', async () => {
         const src = designer.locator('#paper .rd-text:has-text("Nr. INV-42")');
         const dst = designer.locator('#paper .rd-text:has-text("Customer: ACME Ltd")');
@@ -282,8 +344,8 @@ try {
         await designer.waitForSelector('#inspect .rule .row select');
         const second = designer.locator('#inspect .rule > .row').nth(1);
         await second.locator('select').selectOption('text');
-        await designer.locator('#inspect .rule > .row').nth(1).locator('input').fill('GmbH');
-        await designer.locator('#inspect .rule > .row').nth(1).locator('input').press('Tab');
+        await designer.locator('#inspect .rule > .row').nth(1).locator('textarea').fill('GmbH');
+        await designer.locator('#inspect .rule > .row').nth(1).locator('textarea').press('Tab');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('ACME Ltd GmbH'), null, { timeout: 5000 }).catch(async (e) => {
           await designer.screenshot({ path: path.join(OUT, 'fehler-designer.png') });
           throw new Error('Zusammensetzen: ' + (await designer.locator('#inspect').innerText()).slice(0, 500));
@@ -291,16 +353,69 @@ try {
         await designer.click('#inspect .rule .seg button:has-text("Wenn")');
         const c = designer.locator('#inspect .rule .case').first();
         await c.locator('.row').nth(1).locator('select').selectOption('eq');
-        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').nth(1).fill('ACME Ltd');
-        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').nth(1).press('Tab');
+        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').first().fill('ACME Ltd');
+        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').first().press('Tab');
         const thenRow = designer.locator('#inspect .rule .case').first().locator('.row').last();
-        await thenRow.locator('input').fill('Stammkunde');
-        await thenRow.locator('input').press('Tab');
+        await thenRow.locator('textarea').fill('Stammkunde');
+        await thenRow.locator('textarea').press('Tab');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Stammkunde'), null, { timeout: 5000 });
         await designer.screenshot({ path: path.join(OUT, '12-wert-assistent.png') });
         await designer.click('#ed-delete');
         await designer.click('.tabs [data-tab="fields"]');
         await designer.fill('#fields-filter', '');
+      });
+      await step('Ohne Profi-Modus: Felder in Klartext, Feld wählen per Suche, „Sichtbar nur wenn …“', async () => {
+        await designer.uncheck('#ed-pro');
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.fill('#fields-filter', '');
+        const ftxt = await designer.locator('#fields').innerText();
+        for (const s of ['Kopfdaten', 'Invoice Number', 'INV-42', 'Lines', 'Qty']) if (!ftxt.includes(s)) throw new Error('Feldliste ohne ' + s + ': ' + ftxt.slice(0, 300));
+        if (await designer.locator('#fields .fieldrow .x').first().isVisible()) throw new Error('technische Namen sichtbar');
+        await designer.click('#ed-add-field');
+        await designer.click('.tabs [data-tab="inspect"]');
+        if (await designer.locator('#inspect textarea.mono, #inspect .field:has(label:has-text("Ausdruck"))').count()) throw new Error('Ausdrucksfeld ohne Profi-Modus');
+        await designer.locator('#inspect .rule').first().locator('select.kind').selectOption('field');
+        await designer.click('#inspect .rule >> nth=0 >> .picker');
+        await designer.fill('.rd-pop input', 'custom');
+        await designer.click('.rd-pop .pick-list button:has-text("Customer")');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 3, null, { timeout: 5000 });
+        const pk = await designer.locator('#inspect .rule').first().locator('.picker').innerText();
+        if (!/Customer/.test(pk) || /data\./.test(pk)) throw new Error('Feldname nicht in Klartext: ' + pk);
+        await designer.click('#inspect .rule:has-text("Sichtbar") .seg button:has-text("Nur wenn")');
+        const vis = designer.locator('#inspect .rule:has-text("Sichtbar")');
+        await vis.locator('.picker').click();
+        await designer.fill('.rd-pop input', 'custom');
+        await designer.click('.rd-pop .pick-list button:has-text("Customer")');
+        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond select').selectOption('eq');
+        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond input').fill('Jemand anderes');
+        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond input').press('Tab');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2, null, { timeout: 5000 });
+        await designer.screenshot({ path: path.join(OUT, '13-ohne-profi-modus.png') });
+        await designer.click('#ed-delete');
+        await designer.check('#ed-pro');
+      });
+      await step('Direkt auf der Seite: Doppelklick tippt Text, Mini-Leiste macht fett und größer', async () => {
+        await designer.click('#ed-add-text');
+        const n = designer.locator('#paper .rd-text:has-text("Neuer Text")');
+        await n.dblclick();
+        await designer.waitForSelector('#paper .rd-editing');
+        await designer.keyboard.type('Vielen Dank für Ihren Auftrag');
+        await designer.keyboard.press('Enter');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Vielen Dank für Ihren Auftrag'), null, { timeout: 5000 });
+        await designer.waitForSelector('.rd-mini');
+        const t = designer.locator('#paper .rd-text:has-text("Vielen Dank")');
+        const fs0 = await t.evaluate((x) => parseFloat(getComputedStyle(x).fontSize));
+        await designer.click('.rd-mini button[title="Fett"]');
+        await designer.click('.rd-mini button[title="Schrift größer"]');
+        await designer.waitForFunction((f) => { const x = [...document.querySelectorAll('#paper .rd-text')].find((n) => n.textContent.includes('Vielen Dank')); return x && getComputedStyle(x).fontWeight === '700' && parseFloat(getComputedStyle(x).fontSize) > f; }, fs0, { timeout: 5000 });
+        await designer.screenshot({ path: path.join(OUT, '14-direkt-bearbeiten.png') });
+        // Escape verwirft
+        await t.dblclick();
+        await designer.keyboard.type('weg damit');
+        await designer.keyboard.press('Escape');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Vielen Dank') && !document.getElementById('paper').innerText.includes('weg damit'));
+        await designer.click('.rd-mini button[title^="Löschen"]');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Vielen Dank'));
       });
       await step('Design speichern, prüfen (Schema gültig), HTML-Export für den Connector', async () => {
         await designer.click('.tabs [data-tab="design"]');

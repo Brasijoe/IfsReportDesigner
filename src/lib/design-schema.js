@@ -23,6 +23,7 @@ const common = {
   box: BOX,
   style: STYLE,
   visibleIf: { ...EXPR, description: 'Bedingung: nur sichtbar, wenn wahr.' },
+  visibleRule: { $ref: '#/$defs/visibleRule' },
   xpathVisible: { type: 'string', description: 'Nicht umgesetzte XPath-Bedingung aus dem Import.' },
   note: { type: 'string' }
 };
@@ -100,6 +101,11 @@ export const DESIGN_SCHEMA = {
         rule: { $ref: '#/$defs/rule' }
       }
     },
+    cond: { type: 'object', required: ['field', 'op'], additionalProperties: false, properties: { field: { type: 'string' }, op: { enum: ['empty', 'notEmpty', 'eq', 'ne', 'gt', 'lt', 'contains', 'starts'] }, value: { type: 'string' } } },
+    visibleRule: {
+      type: 'object', additionalProperties: false, description: 'Einfache Sichtbarkeitsbedingung; visibleIf wird daraus erzeugt.',
+      properties: { match: { enum: ['all', 'any'] }, when: { type: 'array', items: { $ref: '#/$defs/cond' } } }
+    },
     part: {
       type: 'object', required: ['t'], additionalProperties: false,
       properties: { t: { enum: ['field', 'text'] }, v: { type: 'string' } }
@@ -115,7 +121,7 @@ export const DESIGN_SCHEMA = {
             type: 'object', additionalProperties: false,
             properties: {
               match: { enum: ['all', 'any'] },
-              when: { type: 'array', items: { type: 'object', required: ['field', 'op'], additionalProperties: false, properties: { field: { type: 'string' }, op: { enum: ['empty', 'notEmpty', 'eq', 'ne', 'gt', 'lt', 'contains', 'starts'] }, value: { type: 'string' } } } },
+              when: { type: 'array', items: { $ref: '#/$defs/cond' } },
               then: { $ref: '#/$defs/part' }
             }
           }

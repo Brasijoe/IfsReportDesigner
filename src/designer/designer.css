@@ -97,3 +97,44 @@ body.rd-painting .fieldrow, body.rd-painting #paper [data-rd-id] { cursor: url("
 .rule button.mini { padding: 2px 8px; font-size: 11.5px; }
 .rule .seg { display: flex; flex-wrap: wrap; border-radius: 8px; }
 .rule .seg button { flex: 1 1 auto; padding: 4px 8px; }
+
+body:not(.pro) .fieldrow .x { display: none; }
+.fieldrow { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); column-gap: 8px; align-items: baseline; }
+.fieldrow .x { grid-column: 1 / -1; }
+.fieldrow .s { text-align: right; max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fieldrow .v { font-weight: 500; }
+.fieldrow.list .v { color: var(--ink-muted); font-style: italic; }
+.fieldrow.list .x::after { content: ""; }
+.fgroup { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.fgroup > summary { cursor: pointer; font-weight: 600; font-size: 12.5px; padding: 4px 0; display: flex; justify-content: space-between; gap: 8px; }
+.fgroup > summary .cnt { font-weight: 400; color: var(--ink-muted); font-size: 11px; }
+.fgroup.list > summary::before { content: "▤ "; color: var(--accent); }
+.fgroup .fieldrow { padding-left: 10px; }
+.picker { flex: 1 1 120px; min-width: 0; text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; display: grid; cursor: pointer; }
+.picker.empty .n { color: var(--ink-muted); font-style: italic; }
+.picker .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker .p { font-family: var(--font-mono); font-size: 10px; color: var(--ink-muted); }
+.picker.drop { outline: 2px solid var(--accent); }
+.rd-pop { width: 320px; max-height: 340px; display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.rd-pop input { width: 100%; box-sizing: border-box; }
+.rd-pop .pick-list { overflow: auto; }
+.rd-pop .pick-list .grp { font-size: 11px; font-weight: 600; color: var(--ink-muted); padding: 6px 10px 2px; }
+.rd-pop .pick-list button { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+.rd-pop .pick-list .s { color: var(--ink-muted); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-pop .pick-list .p { grid-column: 1 / -1; font-family: var(--font-mono); font-size: 10px; color: var(--ink-muted); }
+.rule textarea { flex: 1 1 120px; min-width: 0; padding: 3px 6px; font-size: 12px; resize: vertical; font-family: inherit; }
+.calc { font-size: 12px; background: var(--accent-faint); border-radius: 6px; padding: 6px 8px; display: grid; gap: 4px; }
+
+.paper-bg { position: relative; }
+.rd-mini { position: absolute; z-index: 30; display: flex; align-items: center; gap: 1px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0002; padding: 2px; font-size: 12px; white-space: nowrap; }
+.rd-mini button { background: none; border: 0; border-radius: 5px; color: var(--ink); padding: 3px 7px; min-width: 24px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.rd-mini button:hover { background: var(--accent-faint); }
+.rd-mini button.on { background: var(--accent); color: #fff; }
+.rd-mini .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 3px; }
+.rd-mini .sz { min-width: 22px; text-align: center; color: var(--ink-muted); }
+.rule.flash { outline: 2px solid var(--accent); transition: outline .2s; }
+
+.fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.fieldrow.picked { background: var(--accent-faint); box-shadow: inset 3px 0 0 var(--accent); }
+.fgroup > summary[draggable="true"] { cursor: grab; }
+.fgroup .tbl-hint { font-weight: 400; font-size: 11px; color: var(--accent); }

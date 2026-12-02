@@ -70,3 +70,10 @@ export function describeRule(rule) {
   const label = (op) => (OPS.find((o) => o.op === op) || {}).label || op;
   return (rule.cases || []).map((c) => `Wenn ${(c.when || []).map((w) => `${w.field} ${label(w.op)}${OPS.find((o) => o.op === w.op && o.arg) ? ' ' + w.value : ''}`).join(c.match === 'any' ? ' oder ' : ' und ')} → ${part(c.then)}`).concat(`sonst ${part(rule.else)}`).join('; ');
 }
+
+/** Sichtbarkeit: { match: 'all'|'any', when: [...] } → Bedingung. */
+export function condsToExpr(vr) {
+  const conds = ((vr && vr.when) || []).filter((w) => w.field).map(condToExpr);
+  if (!conds.length) return '';
+  return conds.length === 1 ? conds[0] : conds.map((x) => `(${x})`).join(vr.match === 'any' ? ' || ' : ' && ');
+}

@@ -62,6 +62,7 @@
     <button class="secondary" id="ed-fmt" title="Format übertragen: übernimmt Schrift, Ausrichtung, Rahmen, Zahlenformat und Größe des gewählten Elements. Danach Elemente anklicken oder Felder hineinziehen. Esc beendet. Auch per Rechtsklick auf ein Element.">🖌 Format übertragen</button>
     <label class="check tgl" title="Beim Ziehen und Ablegen an Kanten, Mitten und gleichen Abständen einrasten und Hilfslinien zeigen (Alt hält das Einrasten kurz aus)."><input type="checkbox" id="ed-guides"> Ausrichtungslinien</label>
     <label class="check tgl" title="Beim Einfügen rücken die Elemente darunter (bzw. rechts daneben) automatisch weiter, statt überdeckt zu werden. Bereich wächst bei Bedarf. Rückgängig mit Strg+Z."><input type="checkbox" id="ed-auto"> Automatisch anordnen</label>
+    <label class="check tgl" title="Zeigt technische Feldnamen und Ausdrücke (für Fortgeschrittene)."><input type="checkbox" id="ed-pro"> Profi-Modus</label>
     <span class="grow"></span>
     <span class="small muted" id="ed-status"></span>
   </div>
@@ -88,7 +89,7 @@
       </nav>
       <div class="tab-body" data-tab-body="inspect"><div id="inspect" class="small muted">Ein Element in der Vorschau anklicken: Datenbindung (XPath), Wert, Bedingung und Eigenschaften erscheinen hier.</div></div>
       <div class="tab-body" data-tab-body="notes" hidden><div id="notes"></div></div>
-      <div class="tab-body" data-tab-body="fields" hidden><input type="text" id="fields-filter" placeholder="Filtern …"><div id="fields"></div></div>
+      <div class="tab-body" data-tab-body="fields" hidden><input type="text" id="fields-filter" placeholder="Feld suchen (Name, Wert) …"><div id="fields"></div></div>
       <div class="tab-body" data-tab-body="data" hidden>
         <div class="seg small" role="radiogroup" aria-label="Datenansicht"><button data-dview="json" class="on">JSON</button><button data-dview="xml">XML (IFS)</button></div>
         <span class="small muted" id="xml-info"></span>

@@ -11,19 +11,20 @@ import { shapeFromModel, xmlToJson, listPaths } from '../lib/data-json.js';
 import { importRdl, DESIGN_FORMAT } from '../lib/rdl-import.js';
 import { createDesignRenderer } from '../lib/design-render.js';
 import { validateDesign } from '../lib/design-schema.js';
-import { parse, quote } from '../lib/expr.js';
+import { parse, quote, pathsOf } from '../lib/expr.js';
 import { exportConnect, withInlineCss, flowScriptCall, blobToDataUrl } from '../lib/html-export.js';
 import { createDesignStore } from '../lib/design-store.js';
 import { snapRect } from '../lib/snap.js';
 import { insertAbs } from '../lib/arrange.js';
-import { OPS, ruleToExpr } from '../lib/value-rules.js';
+import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js';
+import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
 const dstore = createDesignStore();
 
 const PREF_KEY = 'rd.designerPrefs';
-const prefs = { pv: 'edit', hx: 'html', src: 'design', data: 'ifs', cond: 'apply', page: 'first', view: 'both', rows: 3, zoom: 80, locale: null, dview: 'json', guides: true, autoArrange: true };
+const prefs = { pv: 'edit', hx: 'html', src: 'design', data: 'ifs', cond: 'apply', page: 'first', view: 'both', rows: 3, zoom: 80, locale: null, dview: 'json', guides: true, autoArrange: true, pro: false, withLabel: true };
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
 } catch { /* ohne gespeicherte Einstellungen */ }
@@ -566,13 +567,110 @@ function markSelection() {
   const paper = $('paper');
   paper.querySelectorAll('.rd-selected').forEach((x) => x.classList.remove('rd-selected'));
   paper.querySelectorAll('.rd-handle').forEach((x) => x.remove());
+  document.querySelectorAll('.rd-mini').forEach((x) => x.remove());
   if (!S.sel) return;
   const nodes = paper.querySelectorAll(`[data-rd-id="${CSS.escape(S.sel)}"]`);
   nodes.forEach((n) => n.classList.add('rd-selected'));
   const first = nodes[0];
   const entry = S.index.get(S.sel);
   if (first && first.dataset.rdAbs && entry && entry.el.type !== 'table') first.appendChild(el('div', { class: 'rd-handle', title: 'Größe ändern' }));
+  if (first && entry && prefs.src === 'design' && prefs.pv !== 'export') miniBar(first, entry);
 }
+
+// ---------- Mini-Leiste am gewählten Element ----------
+function miniBar(node, entry) {
+  const e = entry.el;
+  const st = e.style || {};
+  const setStyle = (k, v) => commit(() => { const x = S.index.get(e.id).el; x.style = x.style || {}; setOrDelete(x.style, k, v); if (!Object.keys(x.style).length) delete x.style; });
+  const pt = toCm(st.fontSize || '9pt') / (2.54 / 72);
+  const b = (label, title, fn, on = false) => el('button', { type: 'button', title, class: on ? 'on' : '', onpointerdown: (ev) => ev.stopPropagation(), onclick: (ev) => { ev.stopPropagation(); fn(); } }, label);
+  const isText = e.type === 'text';
+  const bar = el('div', { class: 'rd-mini', role: 'toolbar' },
+    isText ? [
+      b('F', 'Fett', () => setStyle('fontWeight', st.fontWeight === 'bold' ? null : 'bold'), st.fontWeight === 'bold'),
+      b('K', 'Kursiv', () => setStyle('fontStyle', st.fontStyle === 'italic' ? null : 'italic'), st.fontStyle === 'italic'),
+      el('span', { class: 'sep' }),
+      b('A−', 'Schrift kleiner', () => setStyle('fontSize', `${Math.max(4, Math.round(pt) - 1)}pt`)),
+      el('span', { class: 'sz' }, `${Math.round(pt * 10) / 10}`),
+      b('A+', 'Schrift größer', () => setStyle('fontSize', `${Math.round(pt) + 1}pt`)),
+      el('span', { class: 'sep' }),
+      ...[['left', '⇤', 'Links'], ['center', '↔', 'Mitte'], ['right', '⇥', 'Rechts']].map(([v, l, t]) => b(l, t + 'bündig', () => setStyle('textAlign', (st.textAlign || 'left') === v && v !== 'left' ? null : v), (st.textAlign || 'left') === v)),
+      el('span', { class: 'sep' }),
+      b('✎', 'Wert bearbeiten (Doppelklick)', () => editInline(e.id)),
+      b('ƒ', 'Wert-Assistent: Wenn … dann / Zusammensetzen', () => { selectTab('inspect'); const r = $('inspect').querySelector('.rule'); if (r) { r.scrollIntoView({ block: 'nearest' }); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 900); } })
+    ] : [],
+    b('👁', 'Sichtbarkeit (Bedingung)', () => { selectTab('inspect'); const r = [...$('inspect').querySelectorAll('.rule')].find((x) => /Sichtbar/.test(x.textContent)); if (r) { r.scrollIntoView({ block: 'nearest' }); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 900); } }, !!(e.visibleIf || e.visibleRule)),
+    b('🖌', 'Format kopieren (danach Elemente anklicken oder Felder hineinziehen)', () => setFormat(S.fmt ? null : e.id), !!S.fmt),
+    b('✕', 'Löschen (Entf)', removeSelected));
+  const host = $('paper').parentElement;
+  host.append(bar);
+  const hr = host.getBoundingClientRect();
+  const r = node.getBoundingClientRect();
+  const top = r.top - hr.top + host.scrollTop - bar.offsetHeight - 6;
+  bar.style.top = (top < host.scrollTop ? r.bottom - hr.top + host.scrollTop + 6 : top) + 'px';
+  bar.style.left = Math.max(4, Math.min(r.left - hr.left + host.scrollLeft, host.scrollWidth - bar.offsetWidth - 4)) + 'px';
+}
+
+/** Doppelklick: fester Text direkt auf der Seite tippen; bei Feldern die Feldauswahl öffnen. */
+function editInline(id) {
+  const entry = S.index.get(id);
+  if (!entry || entry.el.type !== 'text') return;
+  const e = entry.el;
+  const node = $('paper').querySelector(`[data-rd-id="${CSS.escape(id)}"]`);
+  if (!node) return;
+  const v = (e.value || '').trim();
+  const scopes = ((S.newR && S.newR.registry.get(id)) || {}).scopes || [];
+  if (!e.rule && v && v !== "''" && !isLiteral(v)) {
+    if (absKey(v, scopes)) {
+      // Feld tauschen
+      const picker = fieldPicker(v, scopes, (nv) => commit(() => { S.index.get(id).el.value = nv; }));
+      picker.style.position = 'fixed';
+      picker.style.visibility = 'hidden';
+      document.body.append(picker);
+      const r = node.getBoundingClientRect();
+      Object.assign(picker.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+      picker.click();
+      picker.remove();
+    } else selectTab('inspect');
+    return;
+  }
+  if (e.rule) { selectTab('inspect'); return; }
+  document.querySelectorAll('.rd-mini').forEach((x) => x.remove());
+  const old = v && v !== "''" ? String(litValue(v)) : '';
+  node.querySelectorAll('.rd-handle').forEach((x) => x.remove());
+  node.textContent = old;
+  node.contentEditable = 'plaintext-only';
+  node.classList.add('rd-editing');
+  node.focus();
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    node.contentEditable = 'false';
+    node.classList.remove('rd-editing');
+    const text = node.innerText.replace(/\n$/, '');
+    if (save && text !== old) commit(() => { S.index.get(id).el.value = quote(text); }, { select: id });
+    else render();
+  };
+  node.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); finish(true); }
+  });
+  node.addEventListener('blur', () => finish(true), { once: true });
+}
+$('paper').addEventListener('dblclick', (e) => {
+  if (prefs.src !== 'design' || !S.design || S.fmt) return;
+  const node = e.target.closest('[data-rd-id]');
+  if (!node || node.isContentEditable) return;
+  e.preventDefault();
+  editInline(node.dataset.rdId);
+});
 
 function removeSelected() {
   const entry = S.index.get(S.sel);
@@ -668,6 +766,7 @@ document.addEventListener('keydown', (e) => {
 let drag = null;
 $('paper').addEventListener('pointerdown', (e) => {
   if (prefs.src !== 'design' || !S.design || e.button !== 0) return;
+  if (e.target.closest('.rd-editing')) return;
   const handle = e.target.closest('.rd-handle');
   const node = e.target.closest('[data-rd-id]');
   if (!node) return;
@@ -714,6 +813,7 @@ $('paper').addEventListener('pointermove', (e) => {
   const dx = (e.clientX - drag.x) / z;
   const dy = (e.clientY - drag.y) / z;
   if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+  if (!drag.moved) document.querySelectorAll('.rd-mini').forEach((x) => x.remove());
   drag.moved = true;
   let sdx = dx;
   let sdy = dy;
@@ -758,10 +858,16 @@ $('paper').addEventListener('pointerup', endDrag);
 $('paper').addEventListener('pointercancel', endDrag);
 
 // ---------- Schalter: Ausrichtungslinien / Automatisch anordnen ----------
-for (const [id, key] of [['ed-guides', 'guides'], ['ed-auto', 'autoArrange']]) {
+for (const [id, key] of [['ed-guides', 'guides'], ['ed-auto', 'autoArrange'], ['ed-pro', 'pro']]) {
   $(id).checked = !!prefs[key];
-  $(id).addEventListener('change', () => { prefs[key] = $(id).checked; savePrefs(); });
+  $(id).addEventListener('change', () => {
+    prefs[key] = $(id).checked;
+    savePrefs();
+    if (key === 'pro') { applyPro(); renderFields(); showProps(); }
+  });
 }
+function applyPro() { document.body.classList.toggle('pro', !!prefs.pro); }
+applyPro();
 
 /** Bereich bzw. Rahmen wachsen lassen, wenn eingefügte/verschobene Elemente unten herausragen. */
 function growHolder(holder, parentId, bottomCm) {
@@ -942,7 +1048,135 @@ function exprFor(field, scopes) {
   return field.list ? `count(${x})` : x;
 }
 
+// ---------- Bausteine: mehrere Felder, Feld mit Beschriftung, Tabelle aus Liste ----------
+function idGen() {
+  let n = Number(nextId().slice(1));
+  return () => `e${n++}`;
+}
+const fieldOf = (path) => (fieldIndex() || { fields: [] }).fields.find((f) => f.path === path) || { path, name: path, sample: '' };
+function valueEl(id, f, scopes) {
+  const e = { id, type: 'text', value: exprFor(f, scopes), style: { fontSize: '9pt' } };
+  const fm = !f.list && guessFormat(f.sample);
+  if (fm) e.format = fm;
+  if (isNumeric(f.sample) && !f.list) e.style.textAlign = 'right';
+  return applyFormatTo(e, false);
+}
+function labelEl(id, f) {
+  return { id, type: 'text', value: f.labelPath ? f.labelPath : quote(f.name), style: { fontSize: '9pt', fontWeight: 'bold' } };
+}
+function contentWidth() {
+  const p = S.design.page || {};
+  const m = p.margin || {};
+  return cm(toCm(p.width, 21) - toCm(m.left || '1cm') - toCm(m.right || '1cm'));
+}
+/** Tabelle für eine Liste: Kopfzeile mit Beschriftungen, eine Zeile je Eintrag, Summen für Beträge. */
+function buildListTable(group, nid) {
+  const idx = fieldIndex();
+  const all = idx.fields.filter((f) => f.group === group && !f.list && f.path.split('[]').length === 2);
+  const cols = [...all.filter((f) => f.sample), ...all.filter((f) => !f.sample)].slice(0, 6);
+  const as = idx.itemName(group) || 'ROW';
+  const rowScope = [{ as, path: group }];
+  const cell = (e, style) => ({ elements: [e], ...(style ? { style } : {}) });
+  const num = (f) => isNumeric(f.sample);
+  const sums = cols.filter((f) => num(f) && (/\./.test(f.sample) || /AMOUNT|PRICE|TOTAL|SUM|NET|GROSS|VALUE|COST|TAX|DISCOUNT/i.test(f.key.split('.').pop())));
+  const t = {
+    id: nid(), type: 'table', style: { width: contentWidth() }, columns: cols.map((f) => (num(f) ? '2.5cm' : null)),
+    repeat: { source: group.slice(0, -2), as },
+    header: { rows: [{ style: { borderBottom: '0.5pt solid #000000' }, cells: cols.map((f) => cell({ ...labelEl(nid(), f), ...(num(f) ? { style: { fontSize: '9pt', fontWeight: 'bold', textAlign: 'right' } } : {}) })) }] },
+    rows: [{ cells: cols.map((f) => {
+      const v = valueEl(nid(), f, rowScope);
+      if (sums.includes(f) && !v.format) v.format = { type: 'number', minFrac: '2', maxFrac: '2', groupSize: '3', negNumFormat: '-1.1' };
+      return cell(v);
+    }) }]
+  };
+  if (sums.length) {
+    t.footer = { rows: [{ style: { borderTop: '0.5pt solid #000000' }, cells: cols.map((f, i) => {
+      if (sums.includes(f)) return cell({ id: nid(), type: 'text', value: `sum(${bindPath(f.path, [])})`, format: guessFormat(f.sample) || { type: 'number', minFrac: '2', maxFrac: '2', groupSize: '3', negNumFormat: '-1.1' }, style: { fontSize: '9pt', fontWeight: 'bold', textAlign: 'right' } });
+      return cell({ id: nid(), type: 'text', value: i === 0 ? quote('Summe') : "''", style: { fontSize: '9pt', fontWeight: 'bold' } });
+    }) }] };
+  }
+  return t;
+}
+
+function placeBlock(t, drag) {
+  const nid = idGen();
+  const reg = (k) => (S.newR && S.newR.registry.get(k)) || {};
+  const flowTarget = (list) => {
+    // Block im Inhalt: vor/nach dem Ziel, sonst ans Ende
+    if (t.kind === 'flow') {
+      const e2 = S.index.get(t.targetId);
+      if (e2 && !isAbsHolder(e2.holder) && e2.holder !== 'cell') {
+        const i = e2.list.indexOf(e2.el);
+        return { list: e2.list, at: t.side === 'before' ? i : i + 1 };
+      }
+    }
+    return { list: list || S.design.body.elements, at: (list || S.design.body.elements).length };
+  };
+  if (drag.table) {
+    const tbl = buildListTable(drag.table, nid);
+    commit(() => { const ft = flowTarget(); ft.list.splice(ft.at, 0, tbl); }, { select: tbl.id });
+    if (t.kind !== 'flow' && t.kind !== 'flow-end') msg('info', 'Tabellen kommen in den Inhalt (nicht in Kopf/Fuß) und wurden dort eingefügt.');
+    return;
+  }
+  const fields = drag.multi.map(fieldOf);
+  if (S.picked) S.picked.clear();
+  const withLabel = prefs.withLabel;
+  if (t.kind === 'cell') {
+    // In eine Zelle: Felder untereinander, ohne Beschriftung
+    const [tableId, section, ri, ci] = t.key.split(':');
+    const tr = reg(tableId);
+    const scopes = [...(tr.scopes || []), ...(section === 'rows' && tr.repeatScope ? [tr.repeatScope] : [])];
+    const els = fields.map((f) => valueEl(nid(), f, scopes));
+    commit(() => {
+      const tbl = S.index.get(tableId).el;
+      const c = (section === 'rows' ? tbl.rows : tbl[section].rows)[Number(ri)].cells[Number(ci)];
+      if (!c.elements) {
+        c.elements = c.value !== undefined && c.value !== null && c.value !== "''" ? [{ id: nid(), type: 'text', value: c.value, ...(c.format ? { format: c.format } : {}) }] : [];
+        delete c.value;
+        delete c.format;
+      }
+      c.elements.push(...els);
+    }, { select: els[els.length - 1].id });
+    return;
+  }
+  if (t.kind === 'abs' || t.kind === 'free') {
+    const scopes = t.targetId ? reg(t.targetId).scopes || [] : t.holderKey.startsWith('area:') ? [] : reg(t.holderKey).scopes || [];
+    const sz = newSize();
+    const LBL = 3.5;
+    let lastSel = null;
+    commit(() => {
+      const holderKey = t.holderKey;
+      const box = holderKey.startsWith('area:') ? null : S.index.get(holderKey);
+      const list = box ? box.el.elements : S.design.areas[holderKey.slice(5)].elements;
+      let prev = t.targetId ? list.find((x) => x.id === t.targetId) : null;
+      let first = true;
+      let bottom = 0;
+      for (const f of fields) {
+        const v = valueEl(nid(), f, scopes);
+        v.box = { width: cm(sz.w), height: cm(sz.h) };
+        const lead = withLabel ? Object.assign(labelEl(nid(), f), { box: { width: cm(LBL), height: cm(sz.h) } }) : v;
+        const opt = first ? { target: prev, side: t.kind === 'abs' ? t.side : 'free', at: t.at } : { target: prev, side: 'bottom' };
+        const r = insertAbs(list, lead, { ...opt, auto: prefs.autoArrange, size: { w: withLabel ? LBL : sz.w, h: sz.h } });
+        bottom = r.bottom;
+        if (withLabel) bottom = insertAbs(list, v, { target: lead, side: 'right', auto: prefs.autoArrange, gap: 0.1 }).bottom;
+        prev = lead;
+        lastSel = v.id;
+        first = false;
+      }
+      growHolder(box ? 'box' : holderKey, box ? holderKey : null, bottom);
+    }, { select: fields.length ? undefined : null });
+    if (lastSel) select(lastSel);
+    return;
+  }
+  // Inhalt: einzelnes Feld direkt, sonst als kleine Tabelle Beschriftung | Wert
+  const scopes = t.kind === 'flow' ? reg(t.targetId).scopes || [] : [];
+  const tbl = { id: nid(), type: 'table', columns: withLabel ? ['4cm', null] : [null], rows: fields.map((f) => ({ cells: [
+    ...(withLabel ? [{ elements: [labelEl(nid(), f)] }] : []), { elements: [valueEl(nid(), f, scopes)] }] })) };
+  commit(() => { const ft = flowTarget(); ft.list.splice(ft.at, 0, tbl); }, { select: tbl.id });
+}
+
 function placeField(t, field) {
+  if (field.table || (field.multi && field.multi.length > 1) || (prefs.withLabel && t.kind !== 'cell')) return placeBlock(t, field.multi || field.table ? field : { multi: [field.path] });
   const id = nextId();
   const neu = applyFormatTo({ id, type: 'text', value: "''", style: { fontSize: '9pt' } }, false);
   const reg = (k) => (S.newR && S.newR.registry.get(k)) || {};
@@ -1055,23 +1289,38 @@ function ruleEditor(e, change) {
       type: 'button', class: mode === k ? 'on' : '',
       onclick: () => {
         if (k === mode) return;
-        if (k === 'plain') return save(null);
+        if (k === 'plain') { const f = firstField(); return change((x) => { delete x.rule; x.value = f || "''"; }); }
         const f = firstField();
         if (k === 'cases') save({ kind: 'cases', cases: [{ match: 'all', when: [{ field: f, op: 'empty' }], then: { t: 'text', v: '' } }], else: f ? { t: 'field', v: f } : { t: 'text', v: '' } });
         else save({ kind: 'join', parts: f ? [{ t: 'field', v: f }, { t: 'field', v: '' }] : [{ t: 'field', v: '' }, { t: 'field', v: '' }], sep: ' ', skipEmpty: true });
       }
     }, label)));
   wrap.append(el('div', { class: 'label' }, 'Wert ', infoTip('Einfach: ein Feld oder fester Text. Wenn … dann: mehrere Varianten mit Bedingung, die erste zutreffende wird gedruckt. Zusammensetzen: mehrere Felder/Texte hintereinander, leere Teile fallen weg.')), seg);
-  if (!e.rule) return wrap;
+  const scopes = ((S.newR && S.newR.registry.get(e.id)) || {}).scopes || [];
+  const partEd = (p, onChange, onDel) => el('div', { class: 'row' },
+    el('select', { class: 'kind', onchange: (ev) => { p.t = ev.target.value; if (p.t === 'text' && p.v && absKey(p.v, scopes)) p.v = ''; onChange(); } }, el('option', { value: 'field', selected: p.t === 'field' }, 'Feld'), el('option', { value: 'text', selected: p.t === 'text' }, 'Text')),
+    p.t === 'field'
+      ? fieldPicker(p.v, scopes, (v) => { p.v = v; onChange(); })
+      : el('textarea', { rows: 1, value: p.v || '', placeholder: 'Text', onchange: (ev) => { p.v = ev.target.value; onChange(); } }),
+    onDel ? el('button', { type: 'button', class: 'secondary mini', title: 'Entfernen', onclick: onDel }, '✕') : null);
+  if (!e.rule) {
+    const v = (e.value || '').trim();
+    let p = null;
+    if (!v || v === "''" || isLiteral(v)) p = { t: 'text', v: !v || v === "''" ? '' : String(litValue(v)) };
+    else if (absKey(v, scopes)) p = { t: 'field', v };
+    // Umschalten Text → Feld ohne Wert ändert das Design nicht; die Auswahl trotzdem zeigen
+    if (S.pendingPart && S.pendingPart.id === e.id && S.pendingPart.expr === v) p = S.pendingPart.p;
+    S.pendingPart = null;
+    if (p) wrap.append(partEd(p, () => {
+      const next = partToExpr(p);
+      if (next === (e.value || "''")) { S.pendingPart = { id: e.id, expr: v, p }; showProps(); return; }
+      change((x) => (x.value = next));
+    }));
+    else wrap.append(el('div', { class: 'calc' }, el('b', {}, 'Berechneter Wert'), ' aus ', describeExpr(v, scopes) || 'festen Werten', prefs.pro ? null : el('div', { class: 'small muted' }, 'Ändern: oben „Wenn … dann“ / „Zusammensetzen“ wählen oder im Profi-Modus den Ausdruck bearbeiten.')));
+    return wrap;
+  }
   const r = JSON.parse(JSON.stringify(e.rule));
   const commitR = () => save(r);
-  const partEd = (p, onDel) => {
-    const inp = el('input', { type: 'text', value: p.v || '', placeholder: p.t === 'field' ? 'Feld, z. B. data.CUSTOMER_NAME' : 'Text', onchange: (ev) => { p.v = ev.target.value; commitR(); } });
-    if (p.t === 'field') inp.setAttribute('list', 'dl-paths');
-    return el('div', { class: 'row' },
-      el('select', { onchange: (ev) => { p.t = ev.target.value; commitR(); } }, el('option', { value: 'field', selected: p.t === 'field' }, 'Feld'), el('option', { value: 'text', selected: p.t === 'text' }, 'Text')),
-      inp, onDel ? el('button', { type: 'button', class: 'secondary mini', title: 'Entfernen', onclick: onDel }, '✕') : null);
-  };
   if (r.kind === 'cases') {
     r.cases.forEach((c, ci) => {
       const box = el('div', { class: 'case' });
@@ -1079,23 +1328,15 @@ function ruleEditor(e, change) {
         c.when.length > 1 ? el('select', { onchange: (ev) => { c.match = ev.target.value; commitR(); } }, el('option', { value: 'all', selected: c.match !== 'any' }, 'alle zutreffen'), el('option', { value: 'any', selected: c.match === 'any' }, 'eine zutrifft')) : null,
         el('span', { class: 'grow' }),
         r.cases.length > 1 ? el('button', { type: 'button', class: 'secondary mini', title: 'Regel entfernen', onclick: () => { r.cases.splice(ci, 1); commitR(); } }, '✕') : null));
-      c.when.forEach((w, wi) => {
-        const op = OPS.find((o) => o.op === w.op) || OPS[0];
-        const f = el('input', { type: 'text', value: w.field || '', placeholder: 'Feld', onchange: (ev) => { w.field = ev.target.value.trim(); commitR(); } });
-        f.setAttribute('list', 'dl-paths');
-        box.append(el('div', { class: 'row' }, f,
-          el('select', { onchange: (ev) => { w.op = ev.target.value; if (!OPS.find((o) => o.op === w.op).arg) delete w.value; commitR(); } }, ...OPS.map((o) => el('option', { value: o.op, selected: o.op === w.op }, o.label))),
-          op.arg ? el('input', { type: 'text', value: w.value ?? '', placeholder: 'Wert', onchange: (ev) => { w.value = ev.target.value; commitR(); } }) : null,
-          c.when.length > 1 ? el('button', { type: 'button', class: 'secondary mini', title: 'Bedingung entfernen', onclick: () => { c.when.splice(wi, 1); commitR(); } }, '✕') : null));
-      });
+      condRows(box, c.when, scopes, commitR);
       box.append(el('div', { class: 'row' }, el('button', { type: 'button', class: 'secondary mini', onclick: () => { c.when.push({ field: '', op: 'eq', value: '' }); commitR(); } }, '+ Bedingung')));
-      box.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'dann zeige')), partEd(c.then || (c.then = { t: 'text', v: '' })));
+      box.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'dann zeige')), partEd(c.then || (c.then = { t: 'text', v: '' }), commitR));
       wrap.append(box);
     });
     wrap.append(el('div', { class: 'row' }, el('button', { type: 'button', class: 'secondary mini', onclick: () => { r.cases.push({ match: 'all', when: [{ field: '', op: 'eq', value: '' }], then: { t: 'text', v: '' } }); commitR(); } }, '+ Regel')));
-    wrap.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'Sonst zeige')), partEd(r.else || (r.else = { t: 'text', v: '' })));
+    wrap.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'Sonst zeige')), partEd(r.else || (r.else = { t: 'text', v: '' }), commitR));
   } else {
-    r.parts.forEach((p, i) => wrap.append(partEd(p, r.parts.length > 1 ? () => { r.parts.splice(i, 1); commitR(); } : null)));
+    r.parts.forEach((p, i) => wrap.append(partEd(p, commitR, r.parts.length > 1 ? () => { r.parts.splice(i, 1); commitR(); } : null)));
     wrap.append(el('div', { class: 'row' },
       el('button', { type: 'button', class: 'secondary mini', onclick: () => { r.parts.push({ t: 'field', v: '' }); commitR(); } }, '+ Teil'),
       el('span', { class: 'w' }, 'Trennzeichen'),
@@ -1105,8 +1346,117 @@ function ruleEditor(e, change) {
   }
   let err = null;
   try { parse(e.value || "''"); } catch (x) { err = x.message; }
-  wrap.append(el('details', { class: 'small muted' }, el('summary', {}, 'Erzeugter Ausdruck'), el('code', { class: 'mono' }, e.value || ''), err ? el('div', { class: 'msg warn' }, err) : null));
+  if (prefs.pro) wrap.append(el('details', { class: 'small muted' }, el('summary', {}, 'Erzeugter Ausdruck'), el('code', { class: 'mono' }, e.value || ''), err ? el('div', { class: 'msg warn' }, err) : null));
   return wrap;
+}
+
+/** Bedingungszeilen: [Feld] [ist gleich …] [Wert] ✕ */
+function condRows(box, when, scopes, onChange) {
+  when.forEach((w, wi) => {
+    const op = OPS.find((o) => o.op === w.op) || OPS[0];
+    box.append(el('div', { class: 'row cond' }, fieldPicker(w.field, scopes, (v) => { w.field = v; onChange(); }),
+      el('select', { onchange: (ev) => { w.op = ev.target.value; if (!OPS.find((o) => o.op === w.op).arg) delete w.value; onChange(); } }, ...OPS.map((o) => el('option', { value: o.op, selected: o.op === w.op }, o.label))),
+      op.arg ? el('input', { type: 'text', value: w.value ?? '', placeholder: 'Wert', onchange: (ev) => { w.value = ev.target.value; onChange(); } }) : null,
+      when.length > 1 ? el('button', { type: 'button', class: 'secondary mini', title: 'Bedingung entfernen', onclick: () => { when.splice(wi, 1); onChange(); } }, '✕') : null));
+  });
+}
+
+/** Sichtbarkeit ohne Ausdruck: Immer / Nur wenn … */
+function visibleEditor(e, change) {
+  const scopes = ((S.newR && S.newR.registry.get(e.id)) || {}).scopes || [];
+  const wrap = el('div', { class: 'rule' });
+  const mode = e.visibleRule ? 'rule' : e.visibleIf ? 'expr' : 'always';
+  const save = (vr) => change((x) => {
+    if (!vr) { delete x.visibleRule; delete x.visibleIf; return; }
+    x.visibleRule = vr;
+    const c = condsToExpr(vr);
+    if (c) x.visibleIf = c;
+    else delete x.visibleIf;
+  });
+  wrap.append(el('div', { class: 'label' }, 'Sichtbar ', infoTip('Immer, oder nur wenn Bedingungen zutreffen (z. B. „Rabatt ist nicht leer“). Ausgeblendete Elemente zeigt oben „Ausgeblendete zeigen“.')),
+    el('div', { class: 'seg' },
+      el('button', { type: 'button', class: mode === 'always' ? 'on' : '', onclick: () => mode !== 'always' && save(null) }, 'Immer'),
+      el('button', { type: 'button', class: mode !== 'always' ? 'on' : '', onclick: () => mode === 'always' && save({ match: 'all', when: [{ field: '', op: 'notEmpty' }] }) }, 'Nur wenn …')));
+  if (mode === 'expr') {
+    wrap.append(el('div', { class: 'calc' }, el('b', {}, 'Eigene Bedingung'), ' mit ', describeExpr(e.visibleIf, scopes) || 'festen Werten',
+      el('div', { class: 'row' }, el('button', { type: 'button', class: 'secondary mini', onclick: () => save({ match: 'all', when: [{ field: '', op: 'notEmpty' }] }) }, 'Durch einfache Bedingung ersetzen'))));
+  }
+  if (mode === 'rule') {
+    const vr = JSON.parse(JSON.stringify(e.visibleRule));
+    const commitV = () => save(vr);
+    if (vr.when.length > 1) wrap.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'wenn'), el('select', { onchange: (ev) => { vr.match = ev.target.value; commitV(); } }, el('option', { value: 'all', selected: vr.match !== 'any' }, 'alle zutreffen'), el('option', { value: 'any', selected: vr.match === 'any' }, 'eine zutrifft'))));
+    condRows(wrap, vr.when, scopes, commitV);
+    wrap.append(el('div', { class: 'row' }, el('button', { type: 'button', class: 'secondary mini', onclick: () => { vr.when.push({ field: '', op: 'eq', value: '' }); commitV(); } }, '+ Bedingung')));
+  }
+  return wrap;
+}
+
+// ---------- Felder in Klartext ----------
+function fieldIndex() {
+  if (!S.dataJson) return null;
+  if (!S.fieldIdx || S.fieldIdx.src !== S.dataJson) S.fieldIdx = { src: S.dataJson, idx: buildFieldIndex(S.dataJson) };
+  return S.fieldIdx.idx;
+}
+/** Klartextname eines Ausdrucks/Pfads im Kontext; null wenn unbekannt. */
+function fieldLabel(expr, scopes = []) {
+  const idx = fieldIndex();
+  const k = absKey(expr, scopes);
+  const f = idx && k && idx.get(k);
+  if (!f) return null;
+  return f.group.endsWith('[]') && f.key !== f.group.replace(/\[\]/g, '') ? `${f.name} (${f.groupName})` : f.name;
+}
+function describeExpr(x, scopes) {
+  let ps = [];
+  try { ps = pathsOf(x); } catch { return null; }
+  const names = [...new Set(ps.map((p) => fieldLabel(p, scopes) || p))];
+  return names.length ? names.join(', ') : null;
+}
+
+/** Feldauswahl: Knopf mit Klartextnamen; Klick öffnet Suche; Felder lassen sich auch daraufziehen. */
+function fieldPicker(value, scopes, onPick) {
+  const name = value ? fieldLabel(value, scopes) || value : null;
+  const btn = el('button', { type: 'button', class: 'picker' + (value ? '' : ' empty'), title: value || 'Feld wählen' },
+    el('span', { class: 'n' }, name || 'Feld wählen …'), prefs.pro && value && name !== value ? el('span', { class: 'p' }, value) : null);
+  btn.addEventListener('dragover', (ev) => { if (S.dragField) { ev.preventDefault(); btn.classList.add('drop'); } });
+  btn.addEventListener('dragleave', () => btn.classList.remove('drop'));
+  btn.addEventListener('drop', (ev) => {
+    if (!S.dragField) return;
+    ev.preventDefault();
+    const f = S.dragField;
+    S.dragField = null;
+    onPick(bindPath(f.path, scopes));
+  });
+  btn.addEventListener('click', () => {
+    closeMenu();
+    const idx = fieldIndex();
+    if (!idx) return;
+    const list = el('div', { class: 'pick-list' });
+    const q = el('input', { type: 'text', placeholder: 'Feld suchen …' });
+    const fill = () => {
+      list.innerHTML = '';
+      const t = q.value.trim().toLowerCase();
+      let n = 0;
+      let last = null;
+      for (const f of idx.fields) {
+        if (f.section === 'labels' || f.list) continue;
+        if (t && !`${f.name} ${f.key} ${f.sample}`.toLowerCase().includes(t)) continue;
+        if (++n > 200) break;
+        if (f.groupName !== last) { last = f.groupName; list.append(el('div', { class: 'grp' }, f.groupName)); }
+        list.append(el('button', { type: 'button', onclick: () => { closeMenu(); onPick(bindPath(f.path, scopes)); } },
+          el('span', { class: 'n' }, f.name), el('span', { class: 's' }, f.sample || '–'), prefs.pro ? el('span', { class: 'p' }, f.key) : null));
+      }
+      if (!n) list.append(el('div', { class: 'small muted' }, 'Kein Feld gefunden.'));
+    };
+    q.addEventListener('input', fill);
+    const m = el('div', { class: 'rd-menu rd-pop' }, q, list);
+    document.body.append(m);
+    const r = btn.getBoundingClientRect();
+    m.style.left = Math.max(4, Math.min(r.left, innerWidth - 324)) + 'px';
+    m.style.top = Math.min(r.bottom + 4, innerHeight - 340) + 'px';
+    fill();
+    q.focus();
+  });
+  return btn;
 }
 
 // ---------- Eigenschaften ----------
@@ -1198,12 +1548,9 @@ function showProps() {
 
   if (e.type === 'text') {
     if (e.xpath) form.append(el('div', { class: 'msg warn' }, 'Aus dem Layout nicht umgesetzt: ' + e.xpath));
-    if (e.value && isLiteral(e.value)) {
-      form.append(input('Text', litValue(e.value), (v) => change((x) => (x.value = quote(v))), { area: true }));
-    }
     if (S.labelState === 'placeholder' && /(^|[^\w.])labels\./.test(e.value || '')) form.append(el('div', { class: 'msg warn' }, 'Beschriftung ist ein Platzhalter (aus dem Elementnamen). Oben „Beschriftungen: Aus IFS holen“ lädt die echten Texte in der gewählten Sprache.'));
     form.append(ruleEditor(e, change));
-    if (!e.rule) form.append(input('Wert (Ausdruck)', e.value || '', (v) => change((x) => (x.value = v.trim() || "''")), {
+    if (!e.rule && prefs.pro) form.append(input('Wert (Ausdruck)', e.value || '', (v) => change((x) => (x.value = v.trim() || "''")), {
       area: true, check: exprCheck(true), list: 'dl-paths',
       tip: "Datenfeld wie data.ORDER_NO, Text in Hochkommas 'Text', Funktionen wie concat(a, ' ', b), count(liste), if(bedingung, a, b). Tab „Felder“ fügt Pfade per Klick ein."
     }));
@@ -1232,7 +1579,8 @@ function showProps() {
 
   if (e.type !== 'unknown') {
     if (e.xpathVisible) form.append(el('div', { class: 'msg warn' }, 'Bedingung aus dem Layout nicht umgesetzt: ' + e.xpathVisible));
-    form.append(input('Sichtbar wenn', e.visibleIf || '', (v) => change((x) => setOrDelete(x, 'visibleIf', v.trim())), {
+    form.append(visibleEditor(e, change));
+    if (prefs.pro) form.append(input('Sichtbar wenn (Ausdruck)', e.visibleIf || '', (v) => change((x) => { delete x.visibleRule; setOrDelete(x, 'visibleIf', v.trim()); }), {
       area: true, check: exprCheck(true), list: 'dl-paths', placeholder: 'leer = immer sichtbar', tip: "Bedingung, z. B. data.PRINT_PRICES_INCL_TAX == 'Y' oder count(data.ORDER_LINES) > 0"
     }));
     form.append(boxEditor(e, entry, change));
@@ -1358,46 +1706,79 @@ function renderFields() {
   const box = $('fields');
   box.innerHTML = '';
   if (!S.dataJson) return;
+  const idx = fieldIndex();
   const filter = $('fields-filter').value.trim().toLowerCase();
   const entry = S.sel && S.index.get(S.sel);
   const bindable = prefs.src === 'design' && entry && entry.el.type === 'text';
   const scopes = (bindable && S.newR && (S.newR.registry.get(S.sel) || {}).scopes) || [];
-  const paths = listPaths(S.dataJson);
-  // Pfade auch als Vorschlagsliste für Ausdrucksfelder
+  // Pfade auch als Vorschlagsliste für Ausdrucksfelder (Profi-Modus)
   let dl = $('dl-paths');
   if (!dl) {
     dl = el('datalist', { id: 'dl-paths' });
     document.body.append(dl);
   }
   dl.innerHTML = '';
-  for (const p of paths.slice(0, 1500)) dl.append(el('option', { value: bindPath(p.path, scopes) }));
+  for (const f of idx.fields.slice(0, 1500)) dl.append(el('option', { value: bindPath(f.path, scopes), label: `${f.name} · ${f.sample || '–'}` }));
 
-  box.append(el('div', { class: 'small muted' }, (bindable ? `Klick bindet das Feld an ${S.sel}. ` : 'Klick bindet an ein gewähltes Textelement. ') + 'Ziehen ins Layout legt ein neues Feld an (Linien zeigen, wo es landet).'));
-  let n = 0;
-  for (const p of paths) {
-    const expr = bindPath(p.path, scopes);
-    if (filter && !(p.path + ' ' + p.sample).toLowerCase().includes(filter)) continue;
-    if (++n > 400) {
-      box.append(el('div', { class: 'small muted' }, 'Weitere Treffer: Filter verfeinern.'));
-      break;
-    }
-    box.append(el('div', {
-      class: 'fieldrow' + (p.list ? ' list' : '') + (bindable ? ' bindable' : ''),
-      title: (bindable ? 'Klicken bindet an das gewählte Element. ' : '') + (prefs.src === 'design' ? 'Ins Layout ziehen legt ein neues Feld an.' : ''),
-      draggable: prefs.src === 'design' && !!S.design,
-      ondragstart: (ev) => {
-        S.dragField = { path: p.path, list: !!p.list };
-        ev.dataTransfer.setData('text/plain', p.path);
-        ev.dataTransfer.effectAllowed = 'copy';
-      },
-      ondragend: () => { S.dragField = null; clearDrop(); },
-      onclick: () => {
-        if (!bindable) return;
-        const id = S.sel;
-        commit(() => (S.index.get(id).el.value = p.list ? `count(${expr})` : expr));
-      }
-    }, el('span', { class: 'x' }, expr), el('span', { class: 's' }, p.sample || '(leer)')));
+  const canDrag = prefs.src === 'design' && !!S.design;
+  box.append(el('div', { class: 'fhead' },
+    el('label', { class: 'check', title: 'Beim Hineinziehen links eine Beschriftung (aus IFS) mit anlegen. Gilt nicht in Tabellenzellen.' }, el('input', { type: 'checkbox', checked: !!prefs.withLabel, onchange: (ev) => { prefs.withLabel = ev.target.checked; savePrefs(); } }), el('span', {}, 'Mit Beschriftung einfügen')),
+    S.picked && S.picked.size ? el('button', { type: 'button', class: 'secondary mini', onclick: () => { S.picked.clear(); renderFields(); } }, `${S.picked.size} gewählt · aufheben`) : null),
+    el('div', { class: 'small muted' }, canDrag ? 'Feld ins Layout ziehen legt es dort an. Strg+Klick wählt mehrere (z. B. Adresse) zum gemeinsamen Ziehen. Listen-Überschrift ziehen = Tabelle. ' : '', bindable ? `Klick setzt das Feld in das gewählte Element.` : ''));
+  const groups = new Map();
+  for (const f of idx.fields) {
+    if (filter && !`${f.name} ${f.key} ${f.sample} ${f.groupName}`.toLowerCase().includes(filter)) continue;
+    if (!groups.has(f.group)) groups.set(f.group, []);
+    groups.get(f.group).push(f);
   }
+  let shown = 0;
+  const rank = (g) => (g === 'data' ? 0 : g.startsWith('data.') ? 1 : g === 'variables' ? 3 : g === 'labels' ? 4 : 5);
+  for (const [g, list] of [...groups].sort((a, b) => rank(a[0]) - rank(b[0]))) {
+    const isList = g.endsWith('[]');
+    const first = list[0];
+    const open = !!filter || g === 'data' || isList;
+    const tableable = canDrag && isList && g.split('[]').length === 2;
+    const det = el('details', { class: 'fgroup' + (isList ? ' list' : ''), open },
+      el('summary', {
+        draggable: tableable,
+        title: tableable ? 'Ganze Liste ins Layout ziehen: legt eine Tabelle an (Kopfzeile, eine Zeile je Eintrag, Summen).' : '',
+        ondragstart: (ev) => { S.dragField = { table: g }; ev.dataTransfer.setData('text/plain', g); ev.dataTransfer.effectAllowed = 'copy'; },
+        ondragend: () => { S.dragField = null; clearDrop(); }
+      }, el('span', {}, first.groupName, tableable ? el('span', { class: 'tbl-hint' }, ' ⇢ als Tabelle ziehen') : null), el('span', { class: 'cnt' }, isList ? `Liste · ${list.length} Felder` : String(list.length))));
+    for (const f of list) {
+      if (++shown > 600) break;
+      const expr = bindPath(f.path, scopes);
+      det.append(el('div', {
+        class: 'fieldrow' + (f.list ? ' list' : '') + (bindable ? ' bindable' : '') + (S.picked && S.picked.has(f.path) ? ' picked' : ''),
+        title: f.key + (f.sample ? `\nBeispiel: ${f.sample}` : '') + (canDrag ? '\nIns Layout ziehen' : '') + (bindable ? '\nKlick: in das gewählte Element' : ''),
+        draggable: canDrag,
+        ondragstart: (ev) => {
+          const picked = S.picked && S.picked.has(f.path) && S.picked.size > 1 ? idx.fields.filter((x) => S.picked.has(x.path)).map((x) => x.path) : null;
+          S.dragField = picked ? { multi: picked } : { path: f.path, list: f.list };
+          ev.dataTransfer.setData('text/plain', f.path);
+          ev.dataTransfer.effectAllowed = 'copy';
+        },
+        ondragend: () => { S.dragField = null; clearDrop(); },
+        onclick: (ev) => {
+          if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+            // Mehrfachauswahl: mehrere Felder auf einmal ziehen (z. B. Adressblock)
+            S.picked = S.picked || new Set();
+            if (S.picked.has(f.path)) S.picked.delete(f.path); else S.picked.add(f.path);
+            renderFields();
+            return;
+          }
+          if (!bindable) return;
+          const id = S.sel;
+          commit(() => { const x = S.index.get(id).el; delete x.rule; x.value = f.list ? `count(${expr})` : expr; });
+        }
+      }, el('span', { class: 'v' }, f.list ? `Anzahl ${f.name}` : f.section === 'labels' ? `„${f.sample}“` : f.name),
+      el('span', { class: 's' }, f.list ? f.sample : f.section === 'labels' ? f.name : f.sample || '(leer)'),
+      el('span', { class: 'x' }, expr)));
+    }
+    box.append(det);
+  }
+  if (shown > 600) box.append(el('div', { class: 'small muted' }, 'Weitere Treffer: Suche verfeinern.'));
+  if (!shown) box.append(el('div', { class: 'small muted' }, 'Kein Feld gefunden.'));
 }
 $('fields-filter').addEventListener('input', renderFields);
 

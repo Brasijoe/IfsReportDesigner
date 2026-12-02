@@ -44,6 +44,8 @@ Ein Textelement kann statt eines handgeschriebenen Ausdrucks eine Regel tragen. 
 { "kind": "join", "parts": [ { "t": "field", "v": "data.ZIP" }, { "t": "field", "v": "data.CITY" } ], "sep": " ", "skipEmpty": true }
 ```
 
+Für die Sichtbarkeit gibt es ebenso `visibleRule: { match: 'all'|'any', when: [...] }`, daraus entsteht `visibleIf`.
+
 Bedingungen (`op`): `empty`, `notEmpty`, `eq`, `ne`, `gt`, `lt`, `contains`, `starts`. Bei `cases` gilt die erste zutreffende Regel, sonst `else`. `join` überspringt leere Teile samt Trennzeichen (Funktion `join(sep, …)`).
 
 ## Daten-JSON

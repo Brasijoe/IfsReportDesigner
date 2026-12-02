@@ -37,7 +37,7 @@ ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/ar
 
 Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Logos aus IFS „Report Logos/Images“, Bilder aus der Media Library nur als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.
 
-## Schritt 2: Bearbeiten (Stand 0.4)
+## Schritt 2: Bearbeiten (Stand 0.5)
 
 Der Designer arbeitet jetzt mit einem **eigenen Design-Modell als JSON** (`rd-design/1`, [docs/design-format.md](docs/design-format.md), Schema: [schema/rd-design-1.schema.json](schema/rd-design-1.schema.json)). Die .rdl bleibt unverändert die Quelle für den Import.
 
@@ -48,6 +48,9 @@ Der Designer arbeitet jetzt mit einem **eigenen Design-Modell als JSON** (`rd-de
 - **Automatisch anordnen / Ausrichtungslinien (0.4):** Schalter in der Werkzeugleiste. Beim Einfügen rücken Elemente darunter bzw. rechts daneben nach (Kopf/Fuß wächst bei Bedarf); orange markiert, was sich verschiebt. Alles mit Strg+Z rückgängig.
 - **Format übertragen (0.4):** Rechtsklick auf ein Element → „Format kopieren“ (oder Knopf 🖌). Danach übernimmt jedes angeklickte Element und jedes neu hineingezogene Feld Schrift, Ausrichtung, Rahmen, Zahlenformat und Größe. Esc beendet.
 - **Wert-Assistent (0.4):** „Wenn … dann“ (mehrere Varianten mit Bedingungen wie „ist leer“, „ist gleich“, „größer als“; die erste zutreffende wird gedruckt) und „Zusammensetzen“ (Felder und Texte mit Trennzeichen, leere Teile fallen weg). Wird im Design als `rule` gespeichert und in einen Ausdruck übersetzt.
+- **Ohne Technik (0.5):** Feldliste in Klartext (Namen aus den IFS-Beschriftungen, sonst aus dem Feldnamen) mit Beispielwert, gruppiert nach Kopfdaten und Listen. Werte und Bedingungen werden über Feldauswahl und „Wenn … dann“ gesetzt; Ausdrücke und technische Namen nur im **Profi-Modus**.
+- **Direkt auf der Seite (0.5):** Doppelklick tippt festen Text (Enter übernimmt, Esc verwirft) bzw. tauscht bei Feldern das Feld. Mini-Leiste am gewählten Element: fett, kursiv, Schriftgröße, Ausrichtung, Wert, Sichtbarkeit, Format kopieren, löschen.
+- **Bausteine (0.5):** Strg+Klick wählt mehrere Felder, die zusammen gezogen werden (z. B. Adresse, Kopfdaten), wahlweise mit Beschriftung daneben. Die Überschrift einer Liste ins Layout ziehen legt eine Tabelle an: Kopfzeile mit Beschriftungen, eine Zeile je Eintrag, Summenzeile für Beträge. Datum und Beträge bekommen automatisch ein Format.
 - **Speichern:** automatische Arbeitskopie; benannte Designs lokal; Export/Import als JSON-Datei; Prüfung gegen das JSON-Schema.
 - **Connector-HTML:** Aus Design + Daten entsteht das HTML für den Flow-Connector (`FileSystem.convertHtmlToPdf`): HTML 4.01 mit Tabellen-Layout, CSS 2 getrennt (`options.css`), Bilder als data:-URL, plus der passende FlowScript-Aufruf (Seitenformat, Ränder). „Connector-HTML“ über der Vorschau zeigt genau dieses HTML, eine CSS-2-Prüfung meldet Verstöße.
 - „Original .rdl“ zeigt zum Vergleich das Layout direkt aus der .rdl (XPath-Inspektor).
@@ -70,6 +73,7 @@ Noch offen: Kopf/Fuß nur auf Seite 1 bzw. am Ende (der Connector kennt keine Ko
 | `src/lib/design-schema.js`, `design-render.js` | JSON-Schema + Prüfung, Renderer Design → HTML |
 | `src/lib/html-export.js` | Connector-HTML (CSS 2, Tabellen-Layout), FlowScript-Aufruf |
 | `src/lib/arrange.js`, `snap.js` | Einfügen mit automatischem Anordnen, Ausrichtungslinien |
+| `src/lib/field-names.js` | Feldnamen in Klartext, Gruppen, Format raten |
 | `src/lib/value-rules.js` | Wert-Assistent: Regeln/Zusammensetzen → Ausdruck |
 | `src/lib/design-store.js` | Designs und Arbeitskopie lokal speichern |
 | `src/sidepanel/`, `src/designer/`, `src/ui/` | Oberfläche |
