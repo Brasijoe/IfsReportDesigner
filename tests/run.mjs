@@ -182,6 +182,20 @@ try {
         await designer.waitForFunction((old) => { const i = document.querySelector('#inspect .field input'); const l = [...document.querySelectorAll('#inspect .field')].find((f) => /Links/.test(f.querySelector('label').textContent)); return l && l.querySelector('input').value !== old; }, before);
         const after = await designer.locator('#inspect .field:has(label:has-text("Links")) input').inputValue();
         if (!/cm$/.test(after)) throw new Error(`Links ${before} → ${after}`);
+        // Ausrichtungslinien: beim Ziehen sichtbar, rasten an der linken Kante eines anderen Elements ein
+        const other = designer.locator('#paper .rd-text:has-text("Customer: ACME Ltd")');
+        const ob = await other.boundingBox();
+        const nb = await node.boundingBox();
+        await designer.mouse.move(nb.x + 5, nb.y + 5);
+        await designer.mouse.down();
+        await designer.mouse.move(nb.x + 5 + (ob.x - nb.x) + 2, nb.y + 5 + 10, { steps: 6 });
+        const guides = await designer.locator('#paper .rd-guide').count();
+        await designer.screenshot({ path: path.join(OUT, '10-ausrichtungslinien.png') });
+        await designer.mouse.up();
+        if (!guides) throw new Error('keine Ausrichtungslinie beim Ziehen');
+        if (await designer.locator('#paper .rd-guide').count()) throw new Error('Linien bleiben nach dem Loslassen');
+        const nb2 = await node.boundingBox();
+        if (Math.abs(nb2.x - ob.x) > 0.6) throw new Error(`nicht eingerastet: ${nb2.x} vs ${ob.x}`);
       });
       await step('Editor: Text hinzufügen, Feld binden, löschen', async () => {
         await designer.click('#ed-add-text');

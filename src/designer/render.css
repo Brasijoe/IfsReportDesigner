@@ -37,3 +37,11 @@
 .rd-handle { position: absolute; right: -4px; bottom: -4px; width: 9px; height: 9px; background: #0c65f4; border: 1px solid #fff; cursor: nwse-resize; z-index: 6; }
 .rd-edit .rd-static { outline: 1px dashed #bed7ff; }
 .rd-edit .rd-text.rd-empty { background: #fd6e1514; }
+.rd-guide { position: absolute; pointer-events: none; z-index: 20; background: #e2483d; }
+.rd-guide-x { width: 1px; margin-left: -0.5px; }
+.rd-guide-y { height: 1px; margin-top: -0.5px; }
+.rd-gap { position: absolute; pointer-events: none; z-index: 20; display: flex; align-items: center; justify-content: center; }
+.rd-gap-x { height: 0; border-top: 1px solid #fd6e15; }
+.rd-gap-y { width: 0; border-left: 1px solid #fd6e15; }
+.rd-gap span { background: #fd6e15; color: #fff; font: 600 9px/1 Roboto, Arial, sans-serif; padding: 2px 3px; border-radius: 3px; white-space: nowrap; transform: translateY(-50%); }
+.rd-gap-y span { transform: translateX(-50%); }

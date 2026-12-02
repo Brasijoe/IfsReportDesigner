@@ -132,3 +132,27 @@ test('Renderer Design-JSON: gleicher Text wie der .rdl-Renderer (Demo)', async (
   document.body.append(c);
   eq(c.querySelectorAll('tbody tr.rd-repeat').length, 3);
 });
+
+test('Ausrichtungslinien: Kante, Mitte, Bereich, gleiche Abstände, Größe', async () => {
+  const { snapRect } = await import('/src/lib/snap.js');
+  const area = { w: 600, h: 200 };
+  const A = { x: 10, y: 10, w: 100, h: 20 };
+  // linke Kante 3 px neben A.x → rastet auf 10
+  let r = snapRect({ x: 13, y: 60, w: 50, h: 20 }, [A], area);
+  eq(r.dx, -3);
+  ok(r.guides.some((g) => g.axis === 'x' && g.pos === 10), 'Linie bei x=10');
+  // Mitte auf Bereichsmitte (300)
+  r = snapRect({ x: 248, y: 100, w: 50, h: 20 }, [A], area);
+  eq(r.dx, 2);
+  // gleiche Abstände: A(10..110) B(130..230) → Lücke 20; C rastet bei 250
+  const B = { x: 130, y: 10, w: 100, h: 20 };
+  r = snapRect({ x: 253, y: 11, w: 40, h: 18 }, [A, B], area);
+  eq(r.dx, -3);
+  ok(r.gaps.length >= 2, 'Abstandsmarken');
+  // weit weg: nichts
+  r = snapRect({ x: 400, y: 150, w: 30, h: 7 }, [A], area);
+  eq([r.dx, r.dy, r.guides.length], [0, 0, 0]);
+  // Größe ändern: rechte Kante auf A.right (110)
+  r = snapRect({ x: 20, y: 60, w: 87, h: 20 }, [A], area, { mode: 'resize' });
+  eq(r.dx, 3);
+});

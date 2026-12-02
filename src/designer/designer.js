@@ -14,6 +14,7 @@ import { validateDesign } from '../lib/design-schema.js';
 import { parse, quote } from '../lib/expr.js';
 import { exportConnect, withInlineCss, flowScriptCall, blobToDataUrl } from '../lib/html-export.js';
 import { createDesignStore } from '../lib/design-store.js';
+import { snapRect } from '../lib/snap.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
@@ -584,9 +585,32 @@ $('paper').addEventListener('pointerdown', (e) => {
   const entry = S.index.get(id);
   if (!entry || !node.dataset.rdAbs || !isAbsHolder(entry.holder)) return;
   e.preventDefault();
-  drag = { id, node, entry, x: e.clientX, y: e.clientY, resize: !!handle, moved: false, w: node.offsetWidth, h: node.offsetHeight };
+  const holder = node.parentElement;
+  const rect = (n) => ({ x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight });
+  const others = [...holder.children].filter((n) => n !== node && n.dataset && n.dataset.rdAbs).map(rect);
+  drag = { id, node, entry, holder, others, start: rect(node), area: { w: holder.clientWidth, h: holder.clientHeight }, x: e.clientX, y: e.clientY, resize: !!handle, moved: false, w: node.offsetWidth, h: node.offsetHeight };
   node.setPointerCapture(e.pointerId);
 });
+
+/** Hilfslinien und Abstandsmarken im Bereich zeichnen. */
+function drawGuides(holder, res) {
+  clearGuides();
+  for (const g of res.guides) {
+    const d = el('div', { class: 'rd-guide rd-guide-' + g.axis });
+    if (g.axis === 'x') Object.assign(d.style, { left: g.pos + 'px', top: g.from + 'px', height: Math.max(1, g.to - g.from) + 'px' });
+    else Object.assign(d.style, { top: g.pos + 'px', left: g.from + 'px', width: Math.max(1, g.to - g.from) + 'px' });
+    holder.appendChild(d);
+  }
+  for (const g of res.gaps) {
+    const len = g.to - g.from;
+    if (len < 2) continue;
+    const d = el('div', { class: 'rd-gap rd-gap-' + g.axis }, el('span', {}, cm(len / 37.7953)));
+    if (g.axis === 'x') Object.assign(d.style, { left: g.from + 'px', top: g.at + 'px', width: len + 'px' });
+    else Object.assign(d.style, { top: g.from + 'px', left: g.at + 'px', height: len + 'px' });
+    holder.appendChild(d);
+  }
+}
+const clearGuides = () => $('paper').querySelectorAll('.rd-guide, .rd-gap').forEach((n) => n.remove());
 $('paper').addEventListener('pointermove', (e) => {
   if (!drag) return;
   const z = prefs.zoom / 100;
@@ -594,17 +618,32 @@ $('paper').addEventListener('pointermove', (e) => {
   const dy = (e.clientY - drag.y) / z;
   if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
   drag.moved = true;
+  let sdx = dx;
+  let sdy = dy;
+  const st = drag.start;
+  const isLine = drag.entry.el.type === 'line';
+  if (!e.altKey) {
+    // Einrasten (Alt hält es aus)
+    const proposed = drag.resize
+      ? { x: st.x, y: st.y, w: Math.max(4, drag.w + dx), h: isLine ? st.h : Math.max(4, drag.h + dy) }
+      : { x: st.x + dx, y: st.y + dy, w: st.w, h: st.h };
+    const res = snapRect(proposed, drag.others, drag.area, { th: 6 / z, mode: drag.resize ? 'resize' : 'move' });
+    sdx += res.dx;
+    if (!(drag.resize && isLine)) sdy += res.dy;
+    drawGuides(drag.holder, res);
+  } else clearGuides();
   if (drag.resize) {
-    drag.node.style.width = Math.max(4, drag.w + dx) + 'px';
-    if (drag.entry.el.type !== 'line') drag.node.style.height = Math.max(4, drag.h + dy) + 'px';
-  } else drag.node.style.transform = `translate(${dx}px, ${dy}px)`;
-  drag.dx = dx;
-  drag.dy = dy;
+    drag.node.style.width = Math.max(4, drag.w + sdx) + 'px';
+    if (!isLine) drag.node.style.height = Math.max(4, drag.h + sdy) + 'px';
+  } else drag.node.style.transform = `translate(${sdx}px, ${sdy}px)`;
+  drag.dx = sdx;
+  drag.dy = sdy;
 });
 function endDrag() {
   if (!drag) return;
   const d = drag;
   drag = null;
+  clearGuides();
   if (!d.moved) return;
   const toCmPx = (px) => px / 37.7953;
   commit(() => {
