@@ -469,17 +469,21 @@ try {
         if (!/echt \(en\)/.test(pill)) throw new Error('Beschriftungen: ' + pill);
         if (!(await designer.locator('#paper').innerText()).includes('Invoice Number:')) throw new Error('echte Beschriftung fehlt');
       });
-      await step('Beschriftungen: andere Sprache = Platzhalter markiert, „Aus IFS holen“ lädt sie', async () => {
+      await step('Beschriftungen: fehlen sie (andere Sprache), holt der Designer sie selbst (NO_PRINTOUT); auch das Original-.rdl zeigt sie', async () => {
+        const before = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).length;
         await designer.fill('#t-lang', 'de');
         await designer.press('#t-lang', 'Enter');
-        await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'Platzhalter');
-        if (!(await designer.locator('#paper .rd-ph').count())) throw new Error('Platzhalter nicht markiert');
-        const before = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).length;
-        await designer.click('#lbl-fetch');
         await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (de)', null, { timeout: 15000 }).catch(async (e) => { throw new Error((await designer.locator('#d-msg').innerText()) + ' | ' + (await designer.locator('#lbl-state').innerText()) + ' | ' + mock.log.slice(-5).map((l) => l.method + ' ' + l.path).join(' ; ')); });
         const prints = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).map((l) => JSON.parse(l.body));
         if (prints.length !== before + 1 || prints[prints.length - 1].LanguageCode !== 'de' || prints[prints.length - 1].LogicalPrinter !== 'No Printout') throw new Error('Druck: ' + JSON.stringify(prints.slice(-1)));
-        if (await designer.locator('#paper .rd-ph').count()) throw new Error('Markierung bleibt');
+        if (await designer.locator('#paper .rd-ph').count()) throw new Error('Platzhalter-Markierung bleibt');
+        // Original .rdl: liest per XPath aus dem XML – dort müssen die echten Texte stehen
+        await designer.click('[data-src="rdl"]');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Invoice Number:'), null, { timeout: 5000 }).catch(async () => { throw new Error('Original .rdl ohne echte Beschriftung: ' + (await designer.locator('#paper').innerText()).slice(0, 200)); });
+        await designer.click('[data-src="design"]');
+        // Knopf holt erneut (z. B. nach Änderungen in IFS)
+        await designer.click('#lbl-fetch');
+        await designer.waitForFunction(() => !document.getElementById('lbl-fetch').disabled, null, { timeout: 15000 });
         await designer.fill('#t-lang', 'en');
         await designer.press('#t-lang', 'Enter');
         await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (en)');

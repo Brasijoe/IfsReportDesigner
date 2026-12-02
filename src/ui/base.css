@@ -122,3 +122,4 @@ button.danger { background: var(--red); border-color: var(--red); }
 .steps li.run::before { content: "◌"; color: var(--accent); animation: spin 1s linear infinite; display: inline-block; }
 .steps li.done::before { content: "✓"; color: var(--green); }
 .steps li.fail::before { content: "✕"; color: var(--red); }
+.pill.err::before { background: var(--red, #e2483d); }

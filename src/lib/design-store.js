@@ -37,8 +37,8 @@ export function createDesignStore(storage = chrome.storage.local) {
       const k = `rd.labels.${host}.${reportId}.${lang}`;
       return (await storage.get(k))[k] || null;
     },
-    async setLabels(host, reportId, lang, labels, source) {
-      await storage.set({ [`rd.labels.${host}.${reportId}.${lang}`]: { labels, source, savedAt: new Date().toISOString() } });
+    async setLabels(host, reportId, lang, labels, source, xml = null) {
+      await storage.set({ [`rd.labels.${host}.${reportId}.${lang}`]: { labels, source, ...(xml ? { xml } : {}), savedAt: new Date().toISOString() } });
     },
     async clearWork(reportId, layout) {
       await storage.remove(workKey(reportId, layout));

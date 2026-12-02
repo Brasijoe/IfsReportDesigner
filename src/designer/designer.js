@@ -193,12 +193,13 @@ async function loadAll(job) {
   $('t-lang').value = S.lang;
   if (job.xmlKind === 'full' && job.xml) {
     // Volles XML enthält die echten Beschriftungen: für diesen Report und diese Sprache merken
-    const labels = extractLabels(job.xml);
-    if (labels) await dstore.setLabels(hostOf(job), job.reportId, S.lang, labels, `Druckauftrag ${job.printJobId || '?'}`).catch(() => {});
+    const got = extractLabels(job.xml);
+    if (got) await dstore.setLabels(hostOf(job), job.reportId, S.lang, got.labels, `Druckauftrag ${job.printJobId || '?'}`, got.xml).catch(() => {});
   }
   await loadLabelCache();
   await initDesign();
   render();
+  autoFetchLabels();
 }
 
 // ---------- Beschriftungen (Report-Texte) ----------
@@ -208,9 +209,11 @@ const hostOf = (job) => new URL(job.baseUrl).host;
 function extractLabels(xmlText) {
   try {
     const { doc } = normalizeReportXml(xmlText, { reportId: S.job.reportId, namespace: S.xsdModel && S.xsdModel.targetNamespace });
-    const has = Array.from(doc.documentElement.children).some((c) => c.localName === `${S.job.reportId}_TRANSLATIONS`);
-    if (!has) return null;
-    return xmlToJson(doc, S.shape).labels || null;
+    const tr = Array.from(doc.documentElement.children).find((c) => c.localName === `${S.job.reportId}_TRANSLATIONS`);
+    if (!tr) return null;
+    const labels = xmlToJson(doc, S.shape).labels || null;
+    // Auch als XML merken: das Original-.rdl liest die Texte per XPath aus dem XML
+    return labels ? { labels, xml: serializeXml(tr) } : null;
   } catch {
     return null;
   }
@@ -235,14 +238,28 @@ $('t-lang').addEventListener('change', async () => {
   S.lang = $('t-lang').value.trim() || S.job.langCode || 'en';
   await loadLabelCache();
   render();
+  autoFetchLabels();
 });
-$('lbl-fetch').addEventListener('click', async () => {
+$('lbl-fetch').addEventListener('click', () => fetchLabels(false));
+const autoTried = new Set();
+/** Fehlen echte Beschriftungen, einmal je Sprache selbst holen (Druck nur auf NO_PRINTOUT). */
+function autoFetchLabels() {
+  if (!S.job || !S.job.baseUrl || !S.job.layoutName || S.job.xmlKind === 'none') return;
+  const need = S.labelState === 'placeholder' || (S.labels && !S.labels.xml && prefs.src === 'rdl');
+  const key = `${S.job.reportId}.${S.lang}`;
+  if (!need || autoTried.has(key)) return;
+  autoTried.add(key);
+  fetchLabels(true);
+}
+async function fetchLabels(auto) {
   if (!S.job) return;
   const btn = $('lbl-fetch');
+  const pill = $('lbl-state');
   const lang = ($('t-lang').value.trim() || S.job.langCode || 'en');
   const api = apiFor(S.job);
   btn.disabled = true;
-  const old = btn.textContent;
+  const old = 'Aus IFS holen';
+  if (auto) { pill.className = 'pill'; pill.textContent = 'werden geholt …'; }
   try {
     if (!S.job.layoutName) throw new Error('Kein Layout gewählt; der Druck braucht ein Layout.');
     btn.textContent = 'Archiv-Eintrag suchen …';
@@ -255,19 +272,22 @@ $('lbl-fetch').addEventListener('click', async () => {
     btn.textContent = 'Druck auf NO_PRINTOUT …';
     const pj = await api.printToNoPrintout({ resultKey: rk, layoutName: S.job.layoutName, langCode: lang, numberFormatting: prefs.locale || 'en-US' });
     btn.textContent = 'Volles XML holen …';
-    const labels = extractLabels(await api.getFullXml(pj.PrintJobId));
-    if (!labels) throw new Error('Das volle XML enthält keine Beschriftungen.');
-    await dstore.setLabels(hostOf(S.job), S.job.reportId, lang, labels, `ResultKey ${rk}, Druckauftrag ${pj.PrintJobId}`);
+    const got = extractLabels(await api.getFullXml(pj.PrintJobId));
+    if (!got) throw new Error('Das volle XML enthält keine Beschriftungen.');
+    await dstore.setLabels(hostOf(S.job), S.job.reportId, lang, got.labels, `ResultKey ${rk}, Druckauftrag ${pj.PrintJobId}`, got.xml);
     S.lang = lang;
     await loadLabelCache();
     render();
   } catch (e) {
-    msg('error', 'Beschriftungen nicht geholt: ' + e.message);
+    msg('error', 'Beschriftungen nicht geholt: ' + e.message + ' Der Knopf „Aus IFS holen“ versucht es erneut.');
+    pill.className = 'pill err';
+    pill.textContent = 'nicht geholt';
+    pill.title = e.message;
   } finally {
     btn.disabled = false;
     btn.textContent = old;
   }
-});
+}
 
 async function initDesign() {
   const job = S.job;
@@ -320,9 +340,12 @@ function buildData() {
     if (!S.xsdModel) throw new Error('Beispieldaten brauchen das Schema (.xsd), das nicht geladen werden konnte' + (S.xsdError ? ': ' + S.xsdError : '.'));
     const doc = generateSample(S.xsdModel, { rows: prefs.rows });
     notes.push(`Beispieldaten aus ${reportId}.xsd, ${prefs.rows} Zeile(n) je Liste.`);
-    return { doc: normalizeReportXml(doc, { reportId, namespace: ns }).doc, notes };
+    const nd = normalizeReportXml(doc, { reportId, namespace: ns }).doc;
+    injectLabels(nd);
+    return { doc: nd, notes };
   }
   const { doc, wrapped } = normalizeReportXml(job.xml, { reportId, namespace: ns });
+  injectLabels(doc);
   if (wrapped) notes.push('Daten-XML ohne _REQUEST-Hülle: für das Layout eingepackt.');
   if (S.xsdModel) {
     const added = enrichWithSample(doc, S.xsdModel, { rows: prefs.rows, fillLists: mode === 'mixed', addTranslations: true });
@@ -332,6 +355,19 @@ function buildData() {
     notes.push('Schema nicht geladen (' + S.xsdError + '): keine Beispielzeilen möglich.');
   }
   return { doc, notes };
+}
+
+/** Gemerkte echte Beschriftungen (XML) in das Daten-XML setzen, damit auch das Original-.rdl sie zeigt. */
+function injectLabels(doc) {
+  if (!S.labels || !S.labels.xml) return;
+  try {
+    const src = parseXml(S.labels.xml).documentElement;
+    const root = doc.documentElement;
+    const node = doc.importNode(src, true);
+    const old = Array.from(root.children).find((c) => c.localName === src.localName);
+    if (old) root.replaceChild(node, old);
+    else root.insertBefore(node, root.firstElementChild);
+  } catch { /* ohne XML: nur das Design nutzt die Texte */ }
 }
 
 // ---------- Rendern ----------
