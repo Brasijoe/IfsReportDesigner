@@ -2,6 +2,8 @@
 
 Inoffizielles Add-on: Browser-Extension (Chrome/Edge, Manifest V3, Side Panel), mit der man Reports aus **IFS Cloud** für das **External Reports Gateway** (ab 25R1) gestaltet. Ersatz für die native Crystal-Integration, die mit 26R2 entfällt. Zur Laufzeit rendert **Novacura Flow** die Reports (HTML-to-PDF-Connector). Kein eigenes Hosting, frei verteilbar.
 
+**Zielversion: IFS Cloud 26R1 oder neuer.** Ab 26R1 ist `ReportGatewayHandler.svc/GetFullXml` dokumentiert; ältere Versionen werden nicht unterstützt.
+
 ## Architektur (entschieden 2026-12-02)
 
 - **Design-Phase:** Die Extension spricht direkt mit IFS Cloud (eigener IAM-Client, Client Credentials; Secret wird per Master-Passwort verschlüsselt gespeichert, wie in NovacuraBuddy).
