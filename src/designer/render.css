@@ -46,3 +46,12 @@
 .rd-gap span { background: #fd6e15; color: #fff; font: 600 9px/1 Roboto, Arial, sans-serif; padding: 2px 3px; border-radius: 3px; white-space: nowrap; transform: translateY(-50%); }
 .rd-gap-y span { transform: translateX(-50%); }
 .rd-edit .rd-ph { text-decoration: underline dotted #fd6e15; text-decoration-thickness: 1.5px; text-underline-offset: 2px; }
+.rd-drop-ghost { position: absolute; pointer-events: none; z-index: 19; border: 1.5px dashed #0C65F4; background: #0C65F41a; box-sizing: border-box; }
+.rd-drop-line { position: absolute; pointer-events: none; z-index: 21; background: #0C65F4; }
+.rd-drop-line::before, .rd-drop-line::after { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #0C65F4; }
+.rd-drop-line.h { height: 3px; margin-top: -1.5px; }
+.rd-drop-line.h::before { left: -4px; top: -2px; } .rd-drop-line.h::after { right: -4px; top: -2px; }
+.rd-drop-line.v { width: 3px; margin-left: -1.5px; }
+.rd-drop-line.v::before { top: -4px; left: -2px; } .rd-drop-line.v::after { bottom: -4px; left: -2px; }
+.rd-drop-cell { outline: 2px solid #0C65F4 !important; outline-offset: -2px; background: #0C65F414 !important; }
+.rd-drop-moved { outline: 1px dashed #fd6e15; }

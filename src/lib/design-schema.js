@@ -96,7 +96,34 @@ export const DESIGN_SCHEMA = {
         ...common, type: { const: 'text' },
         value: { anyOf: [EXPR, { type: 'null' }], description: "Ausdruck; fester Text als Literal: 'Text'." },
         xpath: { type: 'string', description: 'Nicht umgesetzter XPath-Wert aus dem Import.' },
-        format: { $ref: '#/$defs/format' }
+        format: { $ref: '#/$defs/format' },
+        rule: { $ref: '#/$defs/rule' }
+      }
+    },
+    part: {
+      type: 'object', required: ['t'], additionalProperties: false,
+      properties: { t: { enum: ['field', 'text'] }, v: { type: 'string' } }
+    },
+    rule: {
+      type: 'object', required: ['kind'], additionalProperties: false,
+      description: 'Wert-Assistent: Regeln (erste zutreffende gewinnt) oder Zusammensetzen. value wird daraus erzeugt.',
+      properties: {
+        kind: { enum: ['cases', 'join'] },
+        cases: {
+          type: 'array',
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              match: { enum: ['all', 'any'] },
+              when: { type: 'array', items: { type: 'object', required: ['field', 'op'], additionalProperties: false, properties: { field: { type: 'string' }, op: { enum: ['empty', 'notEmpty', 'eq', 'ne', 'gt', 'lt', 'contains', 'starts'] }, value: { type: 'string' } } } },
+              then: { $ref: '#/$defs/part' }
+            }
+          }
+        },
+        else: { $ref: '#/$defs/part' },
+        parts: { type: 'array', items: { $ref: '#/$defs/part' } },
+        sep: { type: 'string' },
+        skipEmpty: { type: 'boolean' }
       }
     },
     image: {

@@ -156,3 +156,57 @@ test('Ausrichtungslinien: Kante, Mitte, Bereich, gleiche Abstände, Größe', as
   r = snapRect({ x: 20, y: 60, w: 87, h: 20 }, [A], area, { mode: 'resize' });
   eq(r.dx, 3);
 });
+
+test('Einfügen mit automatischem Anordnen: unten, rechts, frei, ohne Anordnen', async () => {
+  const { insertAbs } = await import('/src/lib/arrange.js');
+  const mk = () => [
+    { id: 'a', type: 'text', value: "''", box: { left: '1cm', top: '1cm', width: '4cm', height: '0.5cm' } },
+    { id: 'b', type: 'text', value: "''", box: { left: '1cm', top: '2cm', width: '4cm', height: '0.5cm' } },
+    { id: 'c', type: 'text', value: "''", box: { left: '8cm', top: '2cm', width: '4cm', height: '0.5cm' } }
+  ];
+  let L = mk();
+  let n = { id: 'n', type: 'text', value: "''", box: { width: '4cm', height: '0.5cm' } };
+  let r = insertAbs(L, n, { target: L[0], side: 'bottom' });
+  eq([n.box.left, n.box.top], ['1cm', '1.6cm']);
+  eq(r.moved, ['b'], 'nur b liegt darunter in derselben Spalte');
+  eq(L[2].box.top, '2.6cm');
+  eq(L[3].box.top, '2cm', 'c (andere Spalte) bleibt');
+  eq(L.map((x) => x.id), ['a', 'n', 'b', 'c']);
+  L = mk();
+  n = { id: 'n', type: 'text', value: "''", box: { width: '2cm', height: '0.5cm' } };
+  r = insertAbs(L, n, { target: L[1], side: 'right' });
+  eq([n.box.left, n.box.top, r.moved], ['5.1cm', '2cm', ['c']]);
+  eq(L.find((x) => x.id === 'c').box.left, '10.1cm');
+  L = mk();
+  n = { id: 'n', type: 'text', value: "''", box: { width: '2cm', height: '0.5cm' } };
+  r = insertAbs(L, n, { target: L[0], side: 'bottom', auto: false });
+  eq(r.moved, []);
+  L = mk();
+  n = { id: 'n', type: 'text', value: "''" };
+  r = insertAbs(L, n, { side: 'free', at: { x: 1.5, y: 2.1 } });
+  eq(r.moved, ['b'], 'frei abgelegt auf b → b rückt');
+  eq(n.box.top, '2cm');
+  eq(r.bottom, 3.1);
+});
+
+test('Wert-Assistent: Regeln und Zusammensetzen werden zu Ausdrücken', async () => {
+  const { ruleToExpr, describeRule } = await import('/src/lib/value-rules.js');
+  const E = createExpressionEngine();
+  const ctx = { root: { data: { A: '', B: 'Bern', N: '5', C: 'CH' } }, item: null, aliases: {} };
+  const cases = { kind: 'cases', cases: [
+    { match: 'all', when: [{ field: 'data.A', op: 'notEmpty' }], then: { t: 'field', v: 'data.A' } },
+    { match: 'all', when: [{ field: 'data.N', op: 'gt', value: '3' }, { field: 'data.C', op: 'eq', value: 'CH' }], then: { t: 'text', v: "Schweiz's" } }
+  ], else: { t: 'field', v: 'data.B' } };
+  const x = ruleToExpr(cases);
+  eq(E.string(x, ctx), "Schweiz's");
+  ctx.root.data.A = 'Zürich';
+  eq(E.string(x, ctx), 'Zürich', 'erste zutreffende Regel gewinnt');
+  ctx.root.data.A = '';
+  ctx.root.data.C = 'DE';
+  eq(E.string(x, ctx), 'Bern', 'sonst');
+  ok(/Wenn data.A ist nicht leer/.test(describeRule(cases)));
+  const join = { kind: 'join', parts: [{ t: 'field', v: 'data.A' }, { t: 'field', v: 'data.B' }, { t: 'text', v: 'CH' }], sep: ', ', skipEmpty: true };
+  eq(E.string(ruleToExpr(join), ctx), 'Bern, CH', 'leere Teile fallen weg');
+  eq(E.string(ruleToExpr({ ...join, skipEmpty: false }), ctx), ', Bern, CH');
+  eq(validateDesign({ format: 'rd-design/1', report: { id: 'X' }, page: { width: '21cm', height: '29.7cm' }, pages: { first: ['page-body'] }, areas: {}, body: { elements: [{ id: 'e1', type: 'text', value: ruleToExpr(join), rule: join }] } }), []);
+});

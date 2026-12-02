@@ -170,8 +170,9 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
     });
   }
 
-  function cell(c, ctx) {
+  function cell(c, ctx, key) {
     const td = doc.createElement('td');
+    if (inspect && key) td.dataset.rdCell = key;
     if (c.span > 1) td.colSpan = c.span;
     td.className = 'rd-cell';
     applyStyle(td, c.style);
@@ -193,7 +194,7 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
     return td;
   }
 
-  function row(r, ctx, repeated) {
+  function row(r, ctx, repeated, key) {
     const vis = visibility(r, ctx);
     if (!vis.visible && conditions === 'apply') return null;
     const tr = doc.createElement('tr');
@@ -203,15 +204,15 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
     applyStyle(tr, r.style);
     if (r.height) tr.style.height = r.height;
     if (r.pageBreak) tr.classList.add('rd-break');
-    for (const c of r.cells || []) tr.appendChild(cell(c, ctx));
+    (r.cells || []).forEach((c, i) => tr.appendChild(cell(c, ctx, key ? `${key}:${i}` : null)));
     return tr;
   }
 
-  const rowsInto = (target, rows, ctx, repeated) => {
-    for (const r of rows || []) {
-      const tr = row(r, ctx, repeated);
+  const rowsInto = (target, rows, ctx, repeated, key) => {
+    (rows || []).forEach((r, i) => {
+      const tr = row(r, ctx, repeated, key ? `${key}:${i}` : null);
       if (tr) target.appendChild(tr);
-    }
+    });
   };
 
   /** Absoluter Listenpfad einer Wiederholung (für Feldauswahl im Editor), z. B. data.ORDER_LINES[]. */
@@ -258,11 +259,13 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
       const rep = el.repeat;
       let items = [null];
       let rowCtx = () => ctx;
+      let scopeOf = null;
       if (rep) {
         if (rep.xpath) warn('xp:' + rep.xpath, `Wiederholung nicht umgesetzt: ${rep.xpath}`);
         items = rep.source ? list(rep.source, ctx) : [];
         const path = rep.source ? listPathOf(rep.source, ctx) : null;
-        const scopes = [...(ctx.scopes || []), { as: rep.as, path: path || rep.as }];
+        scopeOf = { as: rep.as, path: path || rep.as };
+        const scopes = [...(ctx.scopes || []), scopeOf];
         rowCtx = (item) => ({ ...ctx, item, aliases: { ...(ctx.aliases || {}), [rep.as]: item }, scopes });
       }
       const empty = rep && items.length === 0;
@@ -278,23 +281,23 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
         if (vh.visible || conditions !== 'apply') {
           const th = doc.createElement('thead');
           if (!vh.visible) th.classList.add('rd-hidden');
-          rowsInto(th, el.header.rows, ctx, false);
+          rowsInto(th, el.header.rows, ctx, false, `${el.id}:header`);
           t.appendChild(th);
         }
       }
       const tb = doc.createElement('tbody');
       for (const item of items) {
         if (rep) stats.repeatedRows++;
-        rowsInto(tb, el.rows, rowCtx(item), !!rep);
+        rowsInto(tb, el.rows, rowCtx(item), !!rep, `${el.id}:rows`);
       }
       t.appendChild(tb);
       if (el.footer && (!empty || el.showFooterWhenEmpty)) {
         const tf = doc.createElement('tfoot');
-        rowsInto(tf, el.footer.rows, rep && items.length ? rowCtx(items[items.length - 1]) : rowCtx(null), false);
+        rowsInto(tf, el.footer.rows, rep && items.length ? rowCtx(items[items.length - 1]) : rowCtx(null), false, `${el.id}:footer`);
         t.appendChild(tf);
       }
       wrap.appendChild(t);
-      register(wrap, el, { value: rep ? `${items.length} Zeile(n)` : null }, ctx);
+      register(wrap, el, { value: rep ? `${items.length} Zeile(n)` : null, repeatScope: rep ? scopeOf : null }, ctx);
       return wrap;
     });
   }

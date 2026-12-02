@@ -35,6 +35,17 @@ Zeilen: `{ height, style, visibleIf, pageBreak, cells: [{ span, style, visibleIf
 `style` = CSS-Eigenschaften in camelCase (`fontSize`, `fontWeight`, `textAlign`, `borderTop`, …).
 `format`: `{ "type": "number", "minFrac": "2", "maxFrac": "2", "groupSize": "3", "negNumFormat": "(1.1)" }` oder `{ "type": "datetime", "dateFormat": "short", "timeFormat": "none" }`.
 
+### Wert-Assistent (`rule`)
+
+Ein Textelement kann statt eines handgeschriebenen Ausdrucks eine Regel tragen. `value` wird daraus erzeugt, der Renderer nutzt nur `value`.
+
+```json
+{ "kind": "cases", "cases": [ { "match": "all", "when": [ { "field": "data.DELIVERY_NAME", "op": "notEmpty" } ], "then": { "t": "field", "v": "data.DELIVERY_NAME" } } ], "else": { "t": "field", "v": "data.CUSTOMER_NAME" } }
+{ "kind": "join", "parts": [ { "t": "field", "v": "data.ZIP" }, { "t": "field", "v": "data.CITY" } ], "sep": " ", "skipEmpty": true }
+```
+
+Bedingungen (`op`): `empty`, `notEmpty`, `eq`, `ne`, `gt`, `lt`, `contains`, `starts`. Bei `cases` gilt die erste zutreffende Regel, sonst `else`. `join` überspringt leere Teile samt Trennzeichen (Funktion `join(sep, …)`).
+
 ## Daten-JSON
 
 Das IFS-XML (`<REPORT>_REQUEST`) wird zu:
@@ -55,7 +66,7 @@ Blätter sind Texte (leer/nil = `null`). Wiederholte Elemente (laut .xsd) werden
 - In einer Wiederholung (`repeat.as = "ORDER_LINE"`): Felder der Zeile direkt (`LINE_NO`), äußere Zeilen über ihren Namen (`ORDER_LINE.LINE_NO`), `$this` = aktuelle Zeile.
 - Literale `'Text'` (Hochkomma verdoppeln: `'it''s'`), Zahlen, `true`, `false`, `null`.
 - Operatoren `== != < <= > >= && || !` (auch `and`, `or`, `not`), `+ - * / %`.
-- Funktionen: `concat len count sum upper lower trim substring contains startsWith number string item(liste, n) split coalesce if(bed, a, b) empty not pageNumber totalPages`.
+- Funktionen: `concat len count sum upper lower trim substring contains startsWith number string item(liste, n) split coalesce join(trenner, …) if(bed, a, b) empty not pageNumber totalPages`.
 - Ein Pfad über eine Liste liefert eine Liste: `count(data.ORDER_LINES)`, `sum(data.ORDER_LINES.AMOUNT)`. Als Text zählt das erste Element; ein Vergleich mit einer Liste ist wahr, wenn ein Element passt (wie XPath).
 
 ## Import aus .rdl

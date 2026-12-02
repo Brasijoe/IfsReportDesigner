@@ -15,13 +15,15 @@ import { parse, quote } from '../lib/expr.js';
 import { exportConnect, withInlineCss, flowScriptCall, blobToDataUrl } from '../lib/html-export.js';
 import { createDesignStore } from '../lib/design-store.js';
 import { snapRect } from '../lib/snap.js';
+import { insertAbs } from '../lib/arrange.js';
+import { OPS, ruleToExpr } from '../lib/value-rules.js';
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();
 const dstore = createDesignStore();
 
 const PREF_KEY = 'rd.designerPrefs';
-const prefs = { pv: 'edit', hx: 'html', src: 'design', data: 'ifs', cond: 'apply', page: 'first', view: 'both', rows: 3, zoom: 80, locale: null, dview: 'json' };
+const prefs = { pv: 'edit', hx: 'html', src: 'design', data: 'ifs', cond: 'apply', page: 'first', view: 'both', rows: 3, zoom: 80, locale: null, dview: 'json', guides: true, autoArrange: true };
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'));
 } catch { /* ohne gespeicherte Einstellungen */ }
@@ -546,8 +548,11 @@ function updateEditBar() {
   $('ed-undo').disabled = !on || !S.undo.length;
   $('ed-redo').disabled = !on || !S.redo.length;
   $('ed-delete').disabled = !on || !S.sel;
+  $('ed-fmt').disabled = !on || (!S.sel && !S.fmt);
+  $('ed-fmt').classList.toggle('on', !!S.fmt);
+  document.body.classList.toggle('rd-painting', !!S.fmt);
   $('ed-parent').disabled = !on || !S.sel || !(S.index.get(S.sel) || {}).parentId;
-  $('ed-status').textContent = !S.design ? '' : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · ');
+  $('ed-status').textContent = !S.design ? '' : S.fmt ? `Format von ${S.fmt.from} übertragen: Element anklicken oder Feld hineinziehen · Esc beendet` : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · ');
 }
 
 function select(id) {
@@ -610,7 +615,15 @@ function addElement(kind) {
     if (box) neu.box = { ...box, width: '5cm', height: '0.5cm' };
   }
   if (!box && neu.box) delete neu.box.left;
-  commit(() => list.splice(at, 0, neu), { select: id });
+  if (kind !== 'line') applyFormatTo(neu);
+  if (entry && isAbsHolder(entry.holder)) {
+    // Unter dem gewählten Element einfügen; mit „Automatisch anordnen“ rückt der Rest nach unten
+    commit(() => {
+      const e2 = S.index.get(entry.el.id);
+      const r = insertAbs(e2.list, neu, { target: e2.el, side: 'bottom', auto: prefs.autoArrange });
+      growHolder(e2.holder, e2.parentId, r.bottom);
+    }, { select: id });
+  } else commit(() => list.splice(at, 0, neu), { select: id });
   if (kind === 'field') {
     selectTab('fields');
     $('fields-filter').focus();
@@ -634,6 +647,7 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
   if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
+  if (e.key === 'Escape' && (S.fmt || document.querySelector('.rd-menu'))) { closeMenu(); setFormat(null); return; }
   if (!S.sel) return;
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelected(); return; }
   if (e.key === 'Escape') { select(null); return; }
@@ -658,6 +672,12 @@ $('paper').addEventListener('pointerdown', (e) => {
   const node = e.target.closest('[data-rd-id]');
   if (!node) return;
   const id = node.dataset.rdId;
+  if (S.fmt && !handle) {
+    // Format übertragen: Klick wendet das kopierte Format an
+    e.preventDefault();
+    if (id !== S.fmt.from) commit(() => applyFormatTo(S.index.get(id).el, true), { select: id });
+    return;
+  }
   if (id !== S.sel) select(id);
   const entry = S.index.get(id);
   if (!entry || !node.dataset.rdAbs || !isAbsHolder(entry.holder)) return;
@@ -699,7 +719,7 @@ $('paper').addEventListener('pointermove', (e) => {
   let sdy = dy;
   const st = drag.start;
   const isLine = drag.entry.el.type === 'line';
-  if (!e.altKey) {
+  if (!e.altKey && prefs.guides) {
     // Einrasten (Alt hält es aus)
     const proposed = drag.resize
       ? { x: st.x, y: st.y, w: Math.max(4, drag.w + dx), h: isLine ? st.h : Math.max(4, drag.h + dy) }
@@ -737,6 +757,267 @@ function endDrag() {
 $('paper').addEventListener('pointerup', endDrag);
 $('paper').addEventListener('pointercancel', endDrag);
 
+// ---------- Schalter: Ausrichtungslinien / Automatisch anordnen ----------
+for (const [id, key] of [['ed-guides', 'guides'], ['ed-auto', 'autoArrange']]) {
+  $(id).checked = !!prefs[key];
+  $(id).addEventListener('change', () => { prefs[key] = $(id).checked; savePrefs(); });
+}
+
+/** Bereich bzw. Rahmen wachsen lassen, wenn eingefügte/verschobene Elemente unten herausragen. */
+function growHolder(holder, parentId, bottomCm) {
+  const need = bottomCm + 0.1;
+  if (holder && holder.startsWith('area:')) {
+    const a = S.design.areas[holder.slice(5)];
+    if (a && a.height && toCm(a.height) < need) a.height = cm(need);
+  } else if (holder === 'box' && parentId) {
+    const b = S.index.get(parentId);
+    if (b && b.el.box && b.el.box.height && toCm(b.el.box.height) < need) b.el.box.height = cm(need);
+  }
+}
+
+// ---------- Format übertragen (Format-Pinsel) ----------
+// Übernimmt Stil (Schrift, Ausrichtung, Rahmen, Farben), Zahlen-/Datumsformat und Größe.
+function setFormat(fromId) {
+  const e = fromId && S.index.get(fromId);
+  S.fmt = e ? { from: fromId, type: e.el.type, style: e.el.style ? JSON.parse(JSON.stringify(e.el.style)) : null, format: e.el.format ? JSON.parse(JSON.stringify(e.el.format)) : null, width: e.el.box && e.el.box.width, height: e.el.box && e.el.box.height } : null;
+  updateEditBar();
+}
+function applyFormatTo(target, withSize = true) {
+  const f = S.fmt;
+  if (!f || !target) return target;
+  if (f.style) target.style = JSON.parse(JSON.stringify(f.style));
+  else delete target.style;
+  if (target.type === 'text') {
+    if (f.format) target.format = JSON.parse(JSON.stringify(f.format));
+    else delete target.format;
+  }
+  if (withSize && target.box && (f.width || f.height)) {
+    if (f.width) target.box.width = f.width;
+    if (f.height && target.type !== 'line') target.box.height = f.height;
+  }
+  return target;
+}
+$('ed-fmt').addEventListener('click', () => setFormat(S.fmt ? null : S.sel));
+
+// Rechtsklick-Menü auf Elementen
+function closeMenu() { document.querySelectorAll('.rd-menu').forEach((m) => m.remove()); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.rd-menu')) closeMenu(); }, true);
+$('paper').addEventListener('contextmenu', (e) => {
+  if (prefs.src !== 'design' || !S.design) return;
+  const node = e.target.closest('[data-rd-id]');
+  if (!node) return;
+  e.preventDefault();
+  closeMenu();
+  const id = node.dataset.rdId;
+  if (id !== S.sel && !S.fmt) select(id);
+  const item = (label, fn, disabled = false) => el('button', { type: 'button', disabled, onclick: () => { closeMenu(); fn(); } }, label);
+  const m = el('div', { class: 'rd-menu', role: 'menu' },
+    item('🖌 Format kopieren', () => setFormat(id)),
+    item('Format einfügen', () => commit(() => applyFormatTo(S.index.get(id).el), { select: id }), !S.fmt || S.fmt.from === id),
+    S.fmt ? item('Format übertragen beenden', () => setFormat(null)) : null,
+    item('Löschen', () => { S.sel = id; removeSelected(); }));
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(e.clientX, innerWidth - r.width - 4) + 'px';
+  m.style.top = Math.min(e.clientY, innerHeight - r.height - 4) + 'px';
+});
+
+// ---------- Felder ins Layout ziehen ----------
+// Ziel je nach Stelle: neben ein absolut positioniertes Element (oben/unten/links/rechts),
+// frei in einen Kopf-/Fußbereich oder Rahmen, vor/nach ein Element im Fließtext, in eine Tabellenzelle.
+const PX_CM = 37.7953;
+const NEW_SIZE = { w: 5, h: 0.5 };
+function localPt(node, e) {
+  const z = prefs.zoom / 100;
+  const r = node.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z };
+}
+const rectPx = (n) => ({ x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight });
+function isAbsHolderNode(h) {
+  if (!h) return false;
+  const k = h.dataset.rdHolder;
+  return k.startsWith('area:') || (S.index.get(k) || {}).el?.type === 'box';
+}
+function newSize() {
+  return { w: S.fmt && S.fmt.width ? toCm(S.fmt.width, NEW_SIZE.w) : NEW_SIZE.w, h: S.fmt && S.fmt.height ? toCm(S.fmt.height, NEW_SIZE.h) : NEW_SIZE.h };
+}
+
+function dropTarget(e) {
+  const paper = $('paper');
+  const node = e.target.closest && e.target.closest('[data-rd-id]');
+  const cellNode = e.target.closest && e.target.closest('td[data-rd-cell]');
+  // 1) Tabellenzelle (Ziel innerhalb der Zelle hat Vorrang vor der Tabelle selbst)
+  if (cellNode && (!node || !cellNode.contains(node) || node.closest('td[data-rd-cell]') === cellNode) && (!node || !node.dataset.rdAbs)) {
+    return { kind: 'cell', cellNode, key: cellNode.dataset.rdCell };
+  }
+  // 2) neben ein absolut positioniertes Element
+  if (node && node.dataset.rdAbs && isAbsHolderNode(node.parentElement)) {
+    const holder = node.parentElement;
+    const p = localPt(holder, e);
+    const r = rectPx(node);
+    const d = { top: p.y - r.y, bottom: r.y + r.h - p.y, left: (p.x - r.x) * 0.5, right: (r.x + r.w - p.x) * 0.5 };
+    // Liegt der Zeiger außerhalb (Rand), gilt der freie Bereich
+    if (Math.min(d.top, d.bottom, p.x - r.x, r.x + r.w - p.x) >= -1) {
+      const side = Object.entries(d).sort((a, b) => a[1] - b[1])[0][0];
+      return { kind: 'abs', holder, holderKey: holder.dataset.rdHolder, targetId: node.dataset.rdId, side, targetRect: r };
+    }
+  }
+  // 3) frei in Kopf-/Fußbereich oder Rahmen
+  const holder = e.target.closest && e.target.closest('[data-rd-holder]');
+  if (holder && isAbsHolderNode(holder)) {
+    const p = localPt(holder, e);
+    const sz = newSize();
+    let g = { x: p.x - 6, y: p.y - (sz.h * PX_CM) / 2, w: sz.w * PX_CM, h: sz.h * PX_CM };
+    let snap = null;
+    if (prefs.guides && !e.altKey) {
+      const others = [...holder.children].filter((n) => n.dataset && n.dataset.rdAbs).map(rectPx);
+      snap = snapRect(g, others, { w: holder.clientWidth, h: holder.clientHeight }, { th: 6 / (prefs.zoom / 100) });
+      g = { ...g, x: g.x + snap.dx, y: g.y + snap.dy };
+    }
+    return { kind: 'free', holder, holderKey: holder.dataset.rdHolder, at: { x: Math.max(0, g.x / PX_CM), y: Math.max(0, g.y / PX_CM) }, ghost: g, snap };
+  }
+  // 4) Fließtext: vor/nach dem Element
+  if (node && paper.contains(node)) {
+    const r = node.getBoundingClientRect();
+    return { kind: 'flow', node, targetId: node.dataset.rdId, side: e.clientY < r.top + r.height / 2 ? 'before' : 'after' };
+  }
+  const body = paper.querySelector('[data-rd-holder="body"]');
+  if (body && e.target.closest && e.target.closest('.rd-page, .rd-sheet, #paper')) return { kind: 'flow-end', node: body };
+  return null;
+}
+
+function clearDrop() {
+  clearGuides();
+  $('paper').querySelectorAll('.rd-drop-ghost, .rd-drop-line').forEach((n) => n.remove());
+  $('paper').querySelectorAll('.rd-drop-cell, .rd-drop-moved').forEach((n) => n.classList.remove('rd-drop-cell', 'rd-drop-moved'));
+}
+
+/** Ergebnis der Einfügung (Position, verschobene Elemente) als Trockenlauf auf einer Kopie. */
+function planAbs(t) {
+  const holderKey = t.holderKey;
+  const list = holderKey.startsWith('area:') ? S.design.areas[holderKey.slice(5)].elements : S.index.get(holderKey).el.elements;
+  const copy = JSON.parse(JSON.stringify(list));
+  const sz = newSize();
+  const neu = { id: '__new', type: 'text', value: "''", box: { width: cm(sz.w), height: cm(sz.h) } };
+  const target = t.targetId ? copy.find((x) => x.id === t.targetId) : null;
+  const res = insertAbs(copy, neu, { target, side: t.kind === 'abs' ? t.side : 'free', at: t.at, auto: prefs.autoArrange, size: sz });
+  return { box: neu.box, moved: res.moved };
+}
+
+function showDrop(t) {
+  clearDrop();
+  if (!t) return;
+  const ind = (parent, cls, st) => parent.appendChild(Object.assign(el('div', { class: 'rd-drop-line ' + cls }), {})).style.cssText = st;
+  if (t.kind === 'cell') {
+    t.cellNode.classList.add('rd-drop-cell');
+    return;
+  }
+  if (t.kind === 'abs' || t.kind === 'free') {
+    const plan = planAbs(t);
+    const g = { x: toCm(plan.box.left) * PX_CM, y: toCm(plan.box.top) * PX_CM, w: toCm(plan.box.width) * PX_CM, h: toCm(plan.box.height) * PX_CM };
+    const gh = el('div', { class: 'rd-drop-ghost' });
+    Object.assign(gh.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' });
+    t.holder.appendChild(gh);
+    if (t.kind === 'abs') {
+      const r = t.targetRect;
+      const pos = { top: `left:${r.x}px;top:${r.y}px;width:${r.w}px`, bottom: `left:${r.x}px;top:${r.y + r.h}px;width:${r.w}px`, left: `left:${r.x}px;top:${r.y}px;height:${r.h}px`, right: `left:${r.x + r.w}px;top:${r.y}px;height:${r.h}px` }[t.side];
+      ind(t.holder, t.side === 'top' || t.side === 'bottom' ? 'h' : 'v', pos);
+    } else if (t.snap) drawGuides(t.holder, t.snap);
+    for (const id of plan.moved) t.holder.querySelectorAll(`:scope > [data-rd-id="${CSS.escape(id)}"]`).forEach((n) => n.classList.add('rd-drop-moved'));
+    return;
+  }
+  // Fließtext: Linie über/unter dem Ziel (im Papier-Koordinatensystem)
+  const paper = $('paper');
+  const z = prefs.zoom / 100;
+  const pr = paper.getBoundingClientRect();
+  const r = t.node.getBoundingClientRect();
+  const y = t.kind === 'flow-end' ? r.bottom : t.side === 'before' ? r.top : r.bottom;
+  if (getComputedStyle(paper).position === 'static') paper.style.position = 'relative';
+  ind(paper, 'h', `left:${(r.left - pr.left) / z}px;top:${(y - pr.top) / z}px;width:${r.width / z}px`);
+}
+
+/** Ausdruck für den Pfad im Kontext (Wiederholungen) des Ziels. */
+function exprFor(field, scopes) {
+  const x = bindPath(field.path, scopes);
+  return field.list ? `count(${x})` : x;
+}
+
+function placeField(t, field) {
+  const id = nextId();
+  const neu = applyFormatTo({ id, type: 'text', value: "''", style: { fontSize: '9pt' } }, false);
+  const reg = (k) => (S.newR && S.newR.registry.get(k)) || {};
+  if (t.kind === 'cell') {
+    const [tableId, section, ri, ci] = t.key.split(':');
+    const tr = reg(tableId);
+    const scopes = [...(tr.scopes || []), ...(section === 'rows' && tr.repeatScope ? [tr.repeatScope] : [])];
+    neu.value = exprFor(field, scopes);
+    commit(() => {
+      const tbl = S.index.get(tableId).el;
+      const rows = section === 'rows' ? tbl.rows : tbl[section].rows;
+      const c = rows[Number(ri)].cells[Number(ci)];
+      if (!c.elements) {
+        c.elements = [];
+        if (c.value !== undefined && c.value !== null && c.value !== "''") c.elements.push({ id: `e${Number(id.slice(1)) + 1}`, type: 'text', value: c.value, ...(c.format ? { format: c.format } : {}) });
+        delete c.value;
+        delete c.format;
+      }
+      c.elements.push(neu);
+    }, { select: id });
+    return;
+  }
+  if (t.kind === 'abs' || t.kind === 'free') {
+    neu.value = exprFor(field, t.targetId ? reg(t.targetId).scopes || [] : t.holderKey.startsWith('area:') ? [] : reg(t.holderKey).scopes || []);
+    const sz = newSize();
+    neu.box = { width: cm(sz.w), height: cm(sz.h) };
+    commit(() => {
+      const holderKey = t.holderKey;
+      const box = holderKey.startsWith('area:') ? null : S.index.get(holderKey);
+      const list = box ? box.el.elements : S.design.areas[holderKey.slice(5)].elements;
+      const target = t.targetId ? list.find((x) => x.id === t.targetId) : null;
+      const r = insertAbs(list, neu, { target, side: t.kind === 'abs' ? t.side : 'free', at: t.at, auto: prefs.autoArrange, size: sz });
+      growHolder(box ? 'box' : holderKey, box ? holderKey : null, r.bottom);
+    }, { select: id });
+    return;
+  }
+  if (t.kind === 'flow-end') {
+    neu.value = exprFor(field, []);
+    commit(() => S.design.body.elements.push(neu), { select: id });
+    return;
+  }
+  const target = S.index.get(t.targetId);
+  neu.value = exprFor(field, reg(t.targetId).scopes || []);
+  commit(() => {
+    const e2 = S.index.get(t.targetId);
+    const i = e2.list.indexOf(e2.el);
+    e2.list.splice(t.side === 'before' ? i : i + 1, 0, neu);
+  }, { select: id });
+  return target;
+}
+
+let lastDrop = null;
+$('paper').addEventListener('dragover', (e) => {
+  if (!S.dragField || prefs.src !== 'design' || !S.design) return;
+  const t = dropTarget(e);
+  if (!t) { clearDrop(); lastDrop = null; return; }
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  const sig = JSON.stringify([t.kind, t.key, t.targetId, t.side, t.ghost && [Math.round(t.ghost.x), Math.round(t.ghost.y)]]);
+  if (sig !== lastDrop) { lastDrop = sig; showDrop(t); }
+});
+$('paper').addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget || !$('paper').contains(e.relatedTarget)) { clearDrop(); lastDrop = null; }
+});
+$('paper').addEventListener('drop', (e) => {
+  if (!S.dragField) return;
+  e.preventDefault();
+  const t = dropTarget(e);
+  const f = S.dragField;
+  S.dragField = null;
+  lastDrop = null;
+  clearDrop();
+  if (t) placeField(t, f);
+});
+
 // Original-.rdl: Klick zeigt den Inspektor
 $('paper').addEventListener('click', (e) => {
   if (prefs.src !== 'rdl' || !S.oldR) return;
@@ -747,6 +1028,86 @@ $('paper').addEventListener('click', (e) => {
   showInspector(S.oldR.registry[Number(node.dataset.rdId)]);
   selectTab('inspect');
 });
+
+const infoTip = (text) => el('span', { class: 'info-tip', tabIndex: 0 }, el('span', { class: 'tip' }, text));
+
+// ---------- Wert-Assistent ----------
+// Ohne Ausdrücke: „Wenn … dann …“ (erste zutreffende Regel gewinnt) oder „Zusammensetzen“.
+function ruleEditor(e, change) {
+  const wrap = el('div', { class: 'rule' });
+  const mode = e.rule ? e.rule.kind : 'plain';
+  // Beim Umschalten das bisherige Feld mitnehmen
+  const firstField = () => {
+    if (e.rule) {
+      const parts = e.rule.kind === 'join' ? e.rule.parts : [e.rule.else, ...(e.rule.cases || []).map((c) => c.then)];
+      const f = (parts || []).find((p) => p && p.t === 'field' && p.v);
+      if (f) return f.v;
+    }
+    return /^[A-Za-z_$][\w.$]*$/.test((e.value || '').trim()) ? e.value.trim() : '';
+  };
+  const save = (rule) => change((x) => {
+    if (!rule) { delete x.rule; return; }
+    x.rule = rule;
+    x.value = ruleToExpr(rule);
+  });
+  const seg = el('div', { class: 'seg' },
+    ...[['plain', 'Einfach'], ['cases', 'Wenn … dann'], ['join', 'Zusammensetzen']].map(([k, label]) => el('button', {
+      type: 'button', class: mode === k ? 'on' : '',
+      onclick: () => {
+        if (k === mode) return;
+        if (k === 'plain') return save(null);
+        const f = firstField();
+        if (k === 'cases') save({ kind: 'cases', cases: [{ match: 'all', when: [{ field: f, op: 'empty' }], then: { t: 'text', v: '' } }], else: f ? { t: 'field', v: f } : { t: 'text', v: '' } });
+        else save({ kind: 'join', parts: f ? [{ t: 'field', v: f }, { t: 'field', v: '' }] : [{ t: 'field', v: '' }, { t: 'field', v: '' }], sep: ' ', skipEmpty: true });
+      }
+    }, label)));
+  wrap.append(el('div', { class: 'label' }, 'Wert ', infoTip('Einfach: ein Feld oder fester Text. Wenn … dann: mehrere Varianten mit Bedingung, die erste zutreffende wird gedruckt. Zusammensetzen: mehrere Felder/Texte hintereinander, leere Teile fallen weg.')), seg);
+  if (!e.rule) return wrap;
+  const r = JSON.parse(JSON.stringify(e.rule));
+  const commitR = () => save(r);
+  const partEd = (p, onDel) => {
+    const inp = el('input', { type: 'text', value: p.v || '', placeholder: p.t === 'field' ? 'Feld, z. B. data.CUSTOMER_NAME' : 'Text', onchange: (ev) => { p.v = ev.target.value; commitR(); } });
+    if (p.t === 'field') inp.setAttribute('list', 'dl-paths');
+    return el('div', { class: 'row' },
+      el('select', { onchange: (ev) => { p.t = ev.target.value; commitR(); } }, el('option', { value: 'field', selected: p.t === 'field' }, 'Feld'), el('option', { value: 'text', selected: p.t === 'text' }, 'Text')),
+      inp, onDel ? el('button', { type: 'button', class: 'secondary mini', title: 'Entfernen', onclick: onDel }, '✕') : null);
+  };
+  if (r.kind === 'cases') {
+    r.cases.forEach((c, ci) => {
+      const box = el('div', { class: 'case' });
+      box.append(el('div', { class: 'row' }, el('span', { class: 'w' }, ci === 0 ? 'Wenn' : 'Sonst wenn'),
+        c.when.length > 1 ? el('select', { onchange: (ev) => { c.match = ev.target.value; commitR(); } }, el('option', { value: 'all', selected: c.match !== 'any' }, 'alle zutreffen'), el('option', { value: 'any', selected: c.match === 'any' }, 'eine zutrifft')) : null,
+        el('span', { class: 'grow' }),
+        r.cases.length > 1 ? el('button', { type: 'button', class: 'secondary mini', title: 'Regel entfernen', onclick: () => { r.cases.splice(ci, 1); commitR(); } }, '✕') : null));
+      c.when.forEach((w, wi) => {
+        const op = OPS.find((o) => o.op === w.op) || OPS[0];
+        const f = el('input', { type: 'text', value: w.field || '', placeholder: 'Feld', onchange: (ev) => { w.field = ev.target.value.trim(); commitR(); } });
+        f.setAttribute('list', 'dl-paths');
+        box.append(el('div', { class: 'row' }, f,
+          el('select', { onchange: (ev) => { w.op = ev.target.value; if (!OPS.find((o) => o.op === w.op).arg) delete w.value; commitR(); } }, ...OPS.map((o) => el('option', { value: o.op, selected: o.op === w.op }, o.label))),
+          op.arg ? el('input', { type: 'text', value: w.value ?? '', placeholder: 'Wert', onchange: (ev) => { w.value = ev.target.value; commitR(); } }) : null,
+          c.when.length > 1 ? el('button', { type: 'button', class: 'secondary mini', title: 'Bedingung entfernen', onclick: () => { c.when.splice(wi, 1); commitR(); } }, '✕') : null));
+      });
+      box.append(el('div', { class: 'row' }, el('button', { type: 'button', class: 'secondary mini', onclick: () => { c.when.push({ field: '', op: 'eq', value: '' }); commitR(); } }, '+ Bedingung')));
+      box.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'dann zeige')), partEd(c.then || (c.then = { t: 'text', v: '' })));
+      wrap.append(box);
+    });
+    wrap.append(el('div', { class: 'row' }, el('button', { type: 'button', class: 'secondary mini', onclick: () => { r.cases.push({ match: 'all', when: [{ field: '', op: 'eq', value: '' }], then: { t: 'text', v: '' } }); commitR(); } }, '+ Regel')));
+    wrap.append(el('div', { class: 'row' }, el('span', { class: 'w' }, 'Sonst zeige')), partEd(r.else || (r.else = { t: 'text', v: '' })));
+  } else {
+    r.parts.forEach((p, i) => wrap.append(partEd(p, r.parts.length > 1 ? () => { r.parts.splice(i, 1); commitR(); } : null)));
+    wrap.append(el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'secondary mini', onclick: () => { r.parts.push({ t: 'field', v: '' }); commitR(); } }, '+ Teil'),
+      el('span', { class: 'w' }, 'Trennzeichen'),
+      el('select', { onchange: (ev) => { r.sep = ev.target.value === '\\n' ? '\n' : ev.target.value; commitR(); } },
+        ...[[' ', 'Leerzeichen'], [', ', 'Komma'], [' - ', 'Bindestrich'], ['/', 'Schrägstrich'], ['', 'keins'], ['\\n', 'neue Zeile']].map(([v, l]) => el('option', { value: v, selected: (r.sep === '\n' ? '\\n' : r.sep) === v }, l)))));
+    wrap.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: r.skipEmpty !== false, onchange: (ev) => { r.skipEmpty = ev.target.checked; commitR(); } }), el('span', {}, 'Leere Teile weglassen (samt Trennzeichen)')));
+  }
+  let err = null;
+  try { parse(e.value || "''"); } catch (x) { err = x.message; }
+  wrap.append(el('details', { class: 'small muted' }, el('summary', {}, 'Erzeugter Ausdruck'), el('code', { class: 'mono' }, e.value || ''), err ? el('div', { class: 'msg warn' }, err) : null));
+  return wrap;
+}
 
 // ---------- Eigenschaften ----------
 const TYPE_LABEL = { text: 'Text', image: 'Bild', line: 'Linie', box: 'Rahmen', table: 'Tabelle', unknown: 'Unbekannt' };
@@ -841,7 +1202,8 @@ function showProps() {
       form.append(input('Text', litValue(e.value), (v) => change((x) => (x.value = quote(v))), { area: true }));
     }
     if (S.labelState === 'placeholder' && /(^|[^\w.])labels\./.test(e.value || '')) form.append(el('div', { class: 'msg warn' }, 'Beschriftung ist ein Platzhalter (aus dem Elementnamen). Oben „Beschriftungen: Aus IFS holen“ lädt die echten Texte in der gewählten Sprache.'));
-    form.append(input('Wert (Ausdruck)', e.value || '', (v) => change((x) => (x.value = v.trim() || "''")), {
+    form.append(ruleEditor(e, change));
+    if (!e.rule) form.append(input('Wert (Ausdruck)', e.value || '', (v) => change((x) => (x.value = v.trim() || "''")), {
       area: true, check: exprCheck(true), list: 'dl-paths',
       tip: "Datenfeld wie data.ORDER_NO, Text in Hochkommas 'Text', Funktionen wie concat(a, ' ', b), count(liste), if(bedingung, a, b). Tab „Felder“ fügt Pfade per Klick ein."
     }));
@@ -1010,7 +1372,7 @@ function renderFields() {
   dl.innerHTML = '';
   for (const p of paths.slice(0, 1500)) dl.append(el('option', { value: bindPath(p.path, scopes) }));
 
-  box.append(el('div', { class: 'small muted' }, bindable ? `Klick bindet das Feld an ${S.sel}.` : 'Datenpfade aus dem Daten-JSON. Zum Binden erst ein Textelement wählen (oder „+ Feld“).'));
+  box.append(el('div', { class: 'small muted' }, (bindable ? `Klick bindet das Feld an ${S.sel}. ` : 'Klick bindet an ein gewähltes Textelement. ') + 'Ziehen ins Layout legt ein neues Feld an (Linien zeigen, wo es landet).'));
   let n = 0;
   for (const p of paths) {
     const expr = bindPath(p.path, scopes);
@@ -1021,7 +1383,14 @@ function renderFields() {
     }
     box.append(el('div', {
       class: 'fieldrow' + (p.list ? ' list' : '') + (bindable ? ' bindable' : ''),
-      title: bindable ? 'Klicken zum Binden' : '',
+      title: (bindable ? 'Klicken bindet an das gewählte Element. ' : '') + (prefs.src === 'design' ? 'Ins Layout ziehen legt ein neues Feld an.' : ''),
+      draggable: prefs.src === 'design' && !!S.design,
+      ondragstart: (ev) => {
+        S.dragField = { path: p.path, list: !!p.list };
+        ev.dataTransfer.setData('text/plain', p.path);
+        ev.dataTransfer.effectAllowed = 'copy';
+      },
+      ondragend: () => { S.dragField = null; clearDrop(); },
       onclick: () => {
         if (!bindable) return;
         const id = S.sel;

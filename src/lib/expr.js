@@ -203,6 +203,7 @@ const FN = {
   sum: (v) => flat(v).reduce((a, x) => a + (toNum(x) || 0), 0),
   item: (list, n) => toStr(list).split(',')[Math.round(toNum(n))] ?? '',
   split: (s, sep) => toStr(s).split(toStr(sep || ',')),
+  join: (sep, ...a) => a.flatMap((x) => (Array.isArray(x) ? x : [x])).map(toStr).filter((x) => x.trim() !== '').join(toStr(sep)),
   coalesce: (...a) => a.find((x) => toStr(x) !== '') ?? null,
   empty: (v) => !toBool(v) || (typeof v === 'string' && v.trim() === ''),
   not: (v) => !toBool(v),

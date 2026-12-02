@@ -208,6 +208,100 @@ try {
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
         await designer.fill('#fields-filter', '');
       });
+      const dragField = async (filter, rowText, toX, toY, during) => {
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.fill('#fields-filter', filter);
+        const row = designer.locator(`#fields .fieldrow:has(.x:text-is("${rowText}"))`).first();
+        const rb = await row.boundingBox();
+        await designer.mouse.move(rb.x + 20, rb.y + rb.height / 2);
+        await designer.mouse.down();
+        await designer.mouse.move(rb.x - 40, rb.y + 10, { steps: 3 });
+        await designer.mouse.move(toX, toY, { steps: 8 });
+        await designer.mouse.move(toX + 1, toY, { steps: 1 });
+        const res = during ? await during() : null;
+        await designer.mouse.up();
+        return res;
+      };
+      await step('Feld ins Layout ziehen: Einfügelinie unten, darunter liegende Elemente rücken nach, Rückgängig', async () => {
+        const target = designer.locator('#paper .rd-text:has-text("Nr. INV-42")');
+        const tb = await target.boundingBox();
+        const below = designer.locator('#paper .rd-text:has-text("Customer: ACME Ltd")');
+        const bb0 = await below.boundingBox();
+        const seen = await dragField('CUSTOMER', 'data.CUSTOMER', tb.x + tb.width / 2, tb.y + tb.height - 2, async () => {
+          await designer.screenshot({ path: path.join(OUT, '11-feld-ziehen.png') });
+          return { line: await designer.locator('#paper .rd-drop-line.h').count(), ghost: await designer.locator('#paper .rd-drop-ghost').count() };
+        });
+        if (!seen.line || !seen.ghost) throw new Error('keine Einfügelinie/Vorschau: ' + JSON.stringify(seen));
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 3, null, { timeout: 5000 });
+        if (await designer.locator('#paper .rd-drop-line, #paper .rd-drop-ghost').count()) throw new Error('Linien bleiben stehen');
+        const nb = await designer.locator('#paper .rd-selected').boundingBox();
+        if (Math.abs(nb.x - tb.x) > 1 || nb.y < tb.y + tb.height - 1) throw new Error(`neues Feld nicht unter dem Ziel: ${JSON.stringify(nb)} vs ${JSON.stringify(tb)}`);
+        await designer.click('#ed-undo');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
+        const bb1 = await below.boundingBox();
+        if (Math.abs(bb1.y - bb0.y) > 0.5) throw new Error('Rückgängig stellt die Lage nicht her');
+      });
+      await step('Feld in Tabellenzelle ziehen: relativer Pfad, je Zeile wiederholt', async () => {
+        const cell = designer.locator('#paper tbody tr.rd-repeat td').first();
+        const cb = await cell.boundingBox();
+        const before = (await designer.locator('#paper').innerText()).split('Widget').length;
+        const seen = await dragField('ITEM', 'data.LINES.ITEM', cb.x + 4, cb.y + cb.height / 2, async () => designer.locator('#paper .rd-drop-cell').count());
+        if (!seen) throw new Error('Zelle nicht hervorgehoben');
+        await designer.waitForFunction((n) => document.getElementById('paper').innerText.split('Widget').length === n + 1, before, { timeout: 5000 }).catch(async () => {
+          throw new Error('Felder: ' + (await designer.locator('#fields').innerText()).slice(0, 300) + ' | ' + (await designer.locator('#ed-status').innerText()));
+        });
+        await designer.click('.tabs [data-tab="inspect"]');
+        const vals = await designer.$$eval('#inspect textarea, #inspect input', (els) => els.map((e) => e.value));
+        if (!vals.includes('ITEM')) throw new Error('Ausdruck in der Zeile: ' + JSON.stringify(vals));
+        await designer.click('#ed-undo');
+      });
+      await step('Format übertragen: Rechtsklick „Format kopieren“, Klick überträgt, Esc beendet', async () => {
+        const src = designer.locator('#paper .rd-text:has-text("Nr. INV-42")');
+        const dst = designer.locator('#paper .rd-text:has-text("Customer: ACME Ltd")');
+        const cs = (l) => l.evaluate((n) => { const c = getComputedStyle(n); return [c.fontSize, c.fontWeight, n.style.width, n.style.height].join('|'); });
+        const want = await cs(src);
+        if (want === (await cs(dst))) throw new Error('Testannahme: Formate schon gleich');
+        const sb = await src.boundingBox();
+        await src.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, clientX: sb.x + 5, clientY: sb.y + 5, button: 2 });
+        await designer.click('.rd-menu button:has-text("Format kopieren")');
+        if (!(await designer.evaluate(() => document.body.classList.contains('rd-painting')))) throw new Error('Pinsel-Modus nicht aktiv');
+        await dst.dispatchEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 1 });
+        const got = await cs(designer.locator('#paper .rd-text:has-text("Customer: ACME Ltd")'));
+        if (got !== want) throw new Error(`Format: ${got} statt ${want} | ${await designer.locator('#ed-status').innerText()} | ${await designer.locator('#ed-undo').isDisabled()} ${errors.join('/')}`);
+        await designer.keyboard.press('Escape');
+        if (await designer.evaluate(() => document.body.classList.contains('rd-painting'))) throw new Error('Esc beendet nicht');
+        await designer.click('#ed-undo');
+      });
+      await step('Wert-Assistent: Zusammensetzen und „Wenn … dann“ ohne Ausdruck', async () => {
+        await designer.click('#ed-add-field');
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.fill('#fields-filter', 'CUSTOMER');
+        await designer.click('#fields .fieldrow.bindable:has(.x:text-is("data.CUSTOMER"))');
+        await designer.click('.tabs [data-tab="inspect"]');
+        await designer.click('#inspect .rule .seg button:has-text("Zusammensetzen")');
+        await designer.waitForSelector('#inspect .rule .row select');
+        const second = designer.locator('#inspect .rule > .row').nth(1);
+        await second.locator('select').selectOption('text');
+        await designer.locator('#inspect .rule > .row').nth(1).locator('input').fill('GmbH');
+        await designer.locator('#inspect .rule > .row').nth(1).locator('input').press('Tab');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('ACME Ltd GmbH'), null, { timeout: 5000 }).catch(async (e) => {
+          await designer.screenshot({ path: path.join(OUT, 'fehler-designer.png') });
+          throw new Error('Zusammensetzen: ' + (await designer.locator('#inspect').innerText()).slice(0, 500));
+        });
+        await designer.click('#inspect .rule .seg button:has-text("Wenn")');
+        const c = designer.locator('#inspect .rule .case').first();
+        await c.locator('.row').nth(1).locator('select').selectOption('eq');
+        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').nth(1).fill('ACME Ltd');
+        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').nth(1).press('Tab');
+        const thenRow = designer.locator('#inspect .rule .case').first().locator('.row').last();
+        await thenRow.locator('input').fill('Stammkunde');
+        await thenRow.locator('input').press('Tab');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Stammkunde'), null, { timeout: 5000 });
+        await designer.screenshot({ path: path.join(OUT, '12-wert-assistent.png') });
+        await designer.click('#ed-delete');
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.fill('#fields-filter', '');
+      });
       await step('Design speichern, prüfen (Schema gültig), HTML-Export für den Connector', async () => {
         await designer.click('.tabs [data-tab="design"]');
         await designer.fill('#ds-name', 'Test');

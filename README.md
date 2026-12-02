@@ -37,13 +37,17 @@ ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/ar
 
 Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Logos aus IFS „Report Logos/Images“, Bilder aus der Media Library nur als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.
 
-## Schritt 2: Bearbeiten (Stand 0.3)
+## Schritt 2: Bearbeiten (Stand 0.4)
 
 Der Designer arbeitet jetzt mit einem **eigenen Design-Modell als JSON** (`rd-design/1`, [docs/design-format.md](docs/design-format.md), Schema: [schema/rd-design-1.schema.json](schema/rd-design-1.schema.json)). Die .rdl bleibt unverändert die Quelle für den Import.
 
 - **Daten als JSON:** Das IFS-XML wird anhand des .xsd in JSON umgewandelt (`data`, `labels`, `info`, `variables`); Listen werden Arrays. Diese Umwandlung macht später auch Flow.
 - **Ausdrücke statt XPath:** `data.ORDER_NO`, `concat(labels.REPORT_TEXTS.TITLE, ' ', data.ORDER_NO)`, `count(data.ORDER_LINES) > 0`. Der Import setzt die XPath-Ausdrücke des Layouts automatisch um (CUSTOMER_ORDER_CONF_REP: 849 von 849).
 - **Editor (ohne KI):** Element anklicken, Eigenschaften (Wert, Format, „Sichtbar wenn“, Position, Schrift) ändern, im Kopf/Fuß ziehen und Größe ändern, Text/Feld/Linie hinzufügen, löschen, Rückgängig/Wiederholen (Strg+Z/Y, Entf, Pfeiltasten). Tab „Felder“ bindet Datenfelder per Klick.
+- **Felder ziehen (0.4):** Feld aus dem Tab „Felder“ ins Layout ziehen. Eine blaue Linie zeigt, wo es landet (oben/unten/links/rechts an einem Element, frei im Kopf/Fuß mit Ausrichtungslinien, vor/nach einem Element im Inhalt, in eine Tabellenzelle – dort mit dem Pfad der Zeile, also je Zeile wiederholt).
+- **Automatisch anordnen / Ausrichtungslinien (0.4):** Schalter in der Werkzeugleiste. Beim Einfügen rücken Elemente darunter bzw. rechts daneben nach (Kopf/Fuß wächst bei Bedarf); orange markiert, was sich verschiebt. Alles mit Strg+Z rückgängig.
+- **Format übertragen (0.4):** Rechtsklick auf ein Element → „Format kopieren“ (oder Knopf 🖌). Danach übernimmt jedes angeklickte Element und jedes neu hineingezogene Feld Schrift, Ausrichtung, Rahmen, Zahlenformat und Größe. Esc beendet.
+- **Wert-Assistent (0.4):** „Wenn … dann“ (mehrere Varianten mit Bedingungen wie „ist leer“, „ist gleich“, „größer als“; die erste zutreffende wird gedruckt) und „Zusammensetzen“ (Felder und Texte mit Trennzeichen, leere Teile fallen weg). Wird im Design als `rule` gespeichert und in einen Ausdruck übersetzt.
 - **Speichern:** automatische Arbeitskopie; benannte Designs lokal; Export/Import als JSON-Datei; Prüfung gegen das JSON-Schema.
 - **Connector-HTML:** Aus Design + Daten entsteht das HTML für den Flow-Connector (`FileSystem.convertHtmlToPdf`): HTML 4.01 mit Tabellen-Layout, CSS 2 getrennt (`options.css`), Bilder als data:-URL, plus der passende FlowScript-Aufruf (Seitenformat, Ränder). „Connector-HTML“ über der Vorschau zeigt genau dieses HTML, eine CSS-2-Prüfung meldet Verstöße.
 - „Original .rdl“ zeigt zum Vergleich das Layout direkt aus der .rdl (XPath-Inspektor).
@@ -65,6 +69,8 @@ Noch offen: Kopf/Fuß nur auf Seite 1 bzw. am Ende (der Connector kennt keine Ko
 | `src/lib/xpath-convert.js`, `rdl-import.js` | XPath → Ausdruck, .rdl → Design-JSON |
 | `src/lib/design-schema.js`, `design-render.js` | JSON-Schema + Prüfung, Renderer Design → HTML |
 | `src/lib/html-export.js` | Connector-HTML (CSS 2, Tabellen-Layout), FlowScript-Aufruf |
+| `src/lib/arrange.js`, `snap.js` | Einfügen mit automatischem Anordnen, Ausrichtungslinien |
+| `src/lib/value-rules.js` | Wert-Assistent: Regeln/Zusammensetzen → Ausdruck |
 | `src/lib/design-store.js` | Designs und Arbeitskopie lokal speichern |
 | `src/sidepanel/`, `src/designer/`, `src/ui/` | Oberfläche |
 
