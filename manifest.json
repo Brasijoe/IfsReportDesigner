@@ -4,7 +4,7 @@
   "version": "0.5.1",
   "description": "KI-gestützter Report-Designer für das IFS Cloud External Reports Gateway mit Novacura Flow.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel", "storage", "declarativeNetRequestWithHostAccess", "webRequest"],
+  "permissions": ["sidePanel", "storage", "declarativeNetRequestWithHostAccess", "webRequest", "scripting"],
   "host_permissions": ["https://build.novacura.com/*"],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "src/background.js", "type": "module" },

@@ -41,8 +41,10 @@
     tabs: {
       create: async ({ url }) => { window.open(url, '_blank'); return {}; },
       getCurrent: async () => undefined,
-      update: async () => ({})
+      update: async () => ({}),
+      query: async () => window.__flowTabs || []
     },
+    scripting: { executeScript: async () => [{ result: window.__flowTabTokens || [] }] },
     declarativeNetRequest: { updateSessionRules: async () => {} }
   };
 })();

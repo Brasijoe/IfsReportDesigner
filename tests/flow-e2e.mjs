@@ -37,11 +37,15 @@ try {
   await page.waitForFunction(() => document.getElementById('flow-pill').textContent.includes('kein'));
   check('Ohne Token: Hinweis sichtbar, Testkarte gesperrt', await page.isVisible('#flow-hint') && await page.locator('#card-test.is-disabled').count() === 1);
 
-  // Token so ablegen, wie es der Service Worker tut
-  await page.evaluate(([token, orgId]) => chrome.storage.session.set({ 'rd.flowToken': { token, expiresAt: Date.now() + 3600e3, orgId } }), [fakeJwt(), ORG]);
+  check('Hinweis: kein Flow-Tab offen', /Kein Flow-Designer-Tab offen/.test(await page.innerText('#flow-hint')));
+  // Flow-Tab offen, Service Worker hat nichts gesehen: Token wird aus dem Tab gelesen (ungültige Kandidaten zuerst)
+  await page.evaluate(([token, orgId]) => {
+    window.__flowTabs = [{ id: 7, url: `https://build.novacura.com/admin/design/designer/organizations/${orgId}/items/x` }];
+    window.__flowTabTokens = ['eyJhbGciOiJub25lIn0.eyJleHAiOjF9.x', token];
+  }, [fakeJwt(), ORG]);
   await page.click('#flow-refresh');
   await page.waitForFunction(() => document.getElementById('flow-pill').textContent === 'verbunden');
-  check('Mit Token verbunden, Organisation gewählt', (await page.inputValue('#f-org')) === ORG);
+  check('Token aus dem Flow-Tab gelesen, verbunden, Organisation gewählt', (await page.inputValue('#f-org')) === ORG && (await page.evaluate(() => chrome.storage.session.get('rd.flowToken')))['rd.flowToken'].from === 'tab');
 
   // Package anlegen (Inline-Bestätigung)
   await page.click('#pkg-new');

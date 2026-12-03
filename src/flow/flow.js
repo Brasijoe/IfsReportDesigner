@@ -1,5 +1,5 @@
 // Flow-Seite: Verbindung (Token aus dem Flow-Designer), Package, CSS2-Testblatt, Report-Flows.
-import { createFlowClient, designerUrl, uniqueName, rdTag, parseRdTag } from '../lib/flow-connect.js';
+import { createFlowClient, designerUrl, uniqueName, rdTag, parseRdTag, jwtExpiresAt } from '../lib/flow-connect.js';
 import { buildTestFlow, testSheetScript, testVariants, testQuestions } from '../lib/flow-testsheet.js';
 import { withInlineCss } from '../lib/html-export.js';
 import { loadJob } from '../lib/job.js';
@@ -56,14 +56,68 @@ function fillSelect(sel, items, value, empty) {
 const stamp = () => new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
 
 // ---------- 1. Verbindung ----------
+// Zweiter Weg: Token direkt aus einem offenen Flow-Designer-Tab lesen (Web-Storage der Seite).
+// Kandidaten werden mit whoAmI geprüft; nur ein funktionierender Token wird gemerkt.
+async function tokenFromTabs() {
+  if (!chrome.tabs || !chrome.tabs.query || !chrome.scripting) return null;
+  const tabs = await chrome.tabs.query({ url: 'https://build.novacura.com/*' }).catch(() => []);
+  for (const tab of tabs) {
+    let found = [];
+    try {
+      const [r] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          const out = [];
+          for (const st of [window.sessionStorage, window.localStorage]) {
+            for (let i = 0; i < st.length; i++) {
+              const v = st.getItem(st.key(i)) || '';
+              out.push(...(v.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g) || []));
+            }
+          }
+          return out;
+        }
+      });
+      found = (r && r.result) || [];
+    } catch (e) {
+      console.warn('[RD] Flow-Tab nicht lesbar', e);
+    }
+    const now = Date.now();
+    const cands = [...new Set(found)].filter((t) => (jwtExpiresAt(t) || now + 1) > now);
+    for (const cand of cands) {
+      try {
+        await createFlowClient({ getToken: async () => cand }).whoAmI();
+        const org = /\/organi[sz]ations\/([0-9a-f-]{36})/i.exec(tab.url || '');
+        const value = { token: cand, expiresAt: jwtExpiresAt(cand) || now + 45 * 60000, seenAt: now, from: 'tab' };
+        if (org) value.orgId = org[1];
+        await chrome.storage.session.set({ [TOKEN_KEY]: value });
+        return cand;
+      } catch {
+        /* nächster Kandidat */
+      }
+    }
+  }
+  return null;
+}
+
+async function noTokenHint() {
+  const { 'rd.flowSeen': seen } = await chrome.storage.session.get('rd.flowSeen');
+  const tabs = chrome.tabs && chrome.tabs.query ? await chrome.tabs.query({ url: 'https://build.novacura.com/*' }).catch(() => []) : [];
+  if (!tabs.length) return 'Kein Flow-Designer-Tab offen. Öffne build.novacura.com in diesem Browser, melde dich an, öffne ein Package und klicke dann hier „Aktualisieren“.';
+  if (!seen) return 'Ein Flow-Tab ist offen, aber die Extension hat noch keinen Aufruf an build.novacura.com gesehen. Bitte die Extension unter chrome://extensions neu laden (↻), den Flow-Tab neu laden (F5) und hier „Aktualisieren“.';
+  if (!seen.auth) return 'Die Extension sieht Aufrufe an build.novacura.com, aber ohne Anmelde-Token, und im Flow-Tab war kein gültiger Token zu finden. Bitte im Flow-Tab abmelden und neu anmelden, dann hier „Aktualisieren“.';
+  return 'Token gesehen, aber er wird nicht angenommen (abgelaufen?). Flow-Tab neu laden (F5), dann hier „Aktualisieren“.';
+}
+
 async function refresh() {
   const pill = $('flow-pill');
-  const token = await getToken();
+  let token = await getToken();
+  if (!token) token = await tokenFromTabs();
   $('flow-hint').hidden = !!token;
   if (!token) {
     pill.textContent = 'kein Flow-Token';
     pill.className = 'pill warn';
     $('card-test').classList.add('is-disabled');
+    $('flow-hint').textContent = await noTokenHint();
     return;
   }
   const { [TOKEN_KEY]: t } = await chrome.storage.session.get(TOKEN_KEY);
