@@ -3,7 +3,7 @@
 import { buildTemplate } from './flow-template.js';
 import { generateReportsModule, generateGatewayModule, buildRuntimeFlow, pack, unpack, packedDesignsOf, MODULE_REPORTS, MODULE_GATEWAY } from './flow-codegen.js';
 import { lintFlowScript } from './flowscript-lint.js';
-import { rdTag, uniqueName, parseRdTag } from './flow-connect.js';
+import { rdTag, uniqueName, parseRdTag, RUNTIME_TAG, MODULE_TAGS } from './flow-connect.js';
 
 const sameKey = (a, b) => a.reportId === b.reportId && (a.layoutName || '') === (b.layoutName || '');
 
@@ -33,14 +33,37 @@ export async function buildReportsCode({ existingSource = '', entry, doc = docum
   return { code, warnings, paging, reports: all.map((e) => `${e.reportId}${e.layoutName ? ' / ' + e.layoutName : ''}`) };
 }
 
-async function findModule(flow, orgId, packageId, name) {
+const tagKey = (n) => String(n).toLowerCase();
+async function findTag(flow, orgId, name) {
+  try {
+    return (await flow.tags(orgId)).find((t) => tagKey(t.name) === tagKey(name)) || null;
+  } catch {
+    return null;
+  }
+}
+/** Tag holen oder anlegen; scheitert das, ohne Tag weiter (Hinweis an den Aufrufer). */
+async function ensureTag(flow, orgId, name, warn) {
+  const t = await findTag(flow, orgId, name);
+  if (t) return t;
+  try {
+    return await flow.createTag(orgId, name);
+  } catch {
+    warn(`Tag „${name}“ konnte nicht angelegt werden, bitte im Designer selbst setzen.`);
+    return null;
+  }
+}
+
+/** Modul finden: zuerst über seinen Flow-Tag, sonst über den Namen. */
+async function findModule(flow, orgId, packageId, name, tagName) {
   const assets = await flow.assets(orgId, packageId);
-  return assets.find((a) => a.type === 'module' && String(a.name).toLowerCase() === name.toLowerCase()) || null;
+  const modules = assets.filter((a) => a.type === 'module');
+  const tag = tagName ? await findTag(flow, orgId, tagName) : null;
+  return (tag && modules.find((a) => (a.tagIds || []).includes(tag.id))) || modules.find((a) => String(a.name).toLowerCase() === name.toLowerCase()) || null;
 }
 
 /** Design veröffentlichen: Modul RdReports anlegen oder neu erzeugen, committen, zurücklesen. */
 export async function publishReport({ flow, orgId, packageId, entry, doc = document, log = () => {} }) {
-  let mod = await findModule(flow, orgId, packageId, MODULE_REPORTS);
+  let mod = await findModule(flow, orgId, packageId, MODULE_REPORTS, MODULE_TAGS.reports);
   const existingSource = mod ? await flow.moduleSource(orgId, packageId, mod.id) : '';
   if (mod && existingSource.trim() && !packedDesignsOf(existingSource).length) {
     throw new Error(`Im Package gibt es schon ein Modul „${MODULE_REPORTS}“, das nicht von der Extension stammt. Es wird nicht überschrieben.`);
@@ -48,7 +71,8 @@ export async function publishReport({ flow, orgId, packageId, entry, doc = docum
   // Erst Code bauen, dann schreiben: bei Fehlern bleibt Flow unverändert
   const built = await buildReportsCode({ existingSource, entry, doc });
   if (!mod) {
-    mod = await flow.createAsset(orgId, packageId, { name: MODULE_REPORTS, type: 'module', description: `Report-Designs (IFS Report Designer). ${rdTag('reports')}` });
+    const tag = await ensureTag(flow, orgId, MODULE_TAGS.reports, (w) => built.warnings.push(w));
+    mod = await flow.createAsset(orgId, packageId, { name: MODULE_REPORTS, type: 'module', description: `Report-Designs (IFS Report Designer). ${rdTag('reports')}`, tagIds: tag ? [tag.id] : [] });
     log('Modul angelegt', mod.id);
   }
   const res = await flow.commitModule(orgId, packageId, mod.id, built.code, `IFS Report Designer: ${entry.reportId}${entry.layoutName ? ' / ' + entry.layoutName : ''}`);
@@ -60,7 +84,7 @@ export async function publishReport({ flow, orgId, packageId, entry, doc = docum
 
 /** Modul RdGateway sicherstellen: anlegen, oder ein eigenes (markiertes) bei geändertem Code neu committen. Fremde Module bleiben unverändert. */
 export async function ensureGatewayModule({ flow, orgId, packageId }) {
-  let mod = await findModule(flow, orgId, packageId, MODULE_GATEWAY);
+  let mod = await findModule(flow, orgId, packageId, MODULE_GATEWAY, MODULE_TAGS.gateway);
   const code = generateGatewayModule();
   if (mod) {
     const a = await flow.asset(orgId, packageId, mod.id);
@@ -72,26 +96,40 @@ export async function ensureGatewayModule({ flow, orgId, packageId }) {
     const res = await flow.commitModule(orgId, packageId, mod.id, code, 'IFS Report Designer: Gateway aktualisiert');
     return { id: mod.id, headVersionId: res.headVersionId, created: false, updated: true };
   }
-  mod = await flow.createAsset(orgId, packageId, { name: MODULE_GATEWAY, type: 'module', description: `Gateway-Aufrufe (GetFullXml, Upload). ${rdTag('gateway')}` });
+  const tag = await ensureTag(flow, orgId, MODULE_TAGS.gateway, () => {});
+  mod = await flow.createAsset(orgId, packageId, { name: MODULE_GATEWAY, type: 'module', description: `Gateway-Aufrufe (GetFullXml, Upload). ${rdTag('gateway')}`, tagIds: tag ? [tag.id] : [] });
   const res = await flow.commitModule(orgId, packageId, mod.id, code, 'IFS Report Designer: Gateway');
   return { id: mod.id, headVersionId: res.headVersionId, created: true, updated: false };
 }
 
-/** Laufzeit-Flow neu anlegen (nie überschreiben). type: automation | component */
-export async function createRuntimeFlow({ flow, orgId, packageId, name, type, ifsConnector, fileSystemConnector, userId }) {
-  const reports = await findModule(flow, orgId, packageId, MODULE_REPORTS);
+/** Den einen Laufzeit-Flow finden: Asset/App im Package mit dem Flow-Tag RUNTIME_TAG. */
+export async function findRuntimeFlow({ flow, orgId, packageId }) {
+  const tag = (await flow.tags(orgId)).find((t) => String(t.name).toLowerCase() === RUNTIME_TAG.toLowerCase()) || null;
+  if (!tag) return { tag: null, item: null };
+  const [assets, products] = await Promise.all([flow.assets(orgId, packageId), flow.products(orgId, packageId).catch(() => [])]);
+  const item = [...assets, ...products].find((i) => (i.tagIds || []).includes(tag.id)) || null;
+  return { tag, item };
+}
+
+/**
+ * Laufzeit-Flow: Es gibt genau einen (Flow-Tag RUNTIME_TAG). Ist er da, wird er genutzt und nicht verändert
+ * (neue Reports erweitern nur RdReports). Sonst wird er als Component neu angelegt und getaggt. Nie committet.
+ */
+export async function createRuntimeFlow({ flow, orgId, packageId, name, ifsConnector, fileSystemConnector, userId }) {
+  const reports = await findModule(flow, orgId, packageId, MODULE_REPORTS, MODULE_TAGS.reports);
   if (!reports) throw new Error('Erst einen Report veröffentlichen (Karte 3): das Modul RdReports fehlt noch.');
   const ra = await flow.asset(orgId, packageId, reports.id);
   // Flow-Daten vor dem Anlegen bauen (Platzhalter für das Gateway-Modul nur zur Prüfung)
   buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, modules: { reports: { id: ra.id, headVersionId: ra.mainBranch.headVersionId }, gateway: { id: 'x', headVersionId: 'x' } } });
   const gw = await ensureGatewayModule({ flow, orgId, packageId });
+  const found = await findRuntimeFlow({ flow, orgId, packageId });
+  if (found.item) return { id: found.item.id, name: found.item.name, existing: true, gatewayCreated: gw.created, gatewayUpdated: gw.updated };
   const designer = buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, modules: { reports: { id: ra.id, headVersionId: ra.mainBranch.headVersionId }, gateway: gw } });
-  const existing = type === 'automation' ? await flow.products(orgId, packageId) : await flow.assets(orgId, packageId);
-  const finalName = uniqueName(name || 'RD Report-Gateway', existing);
+  const finalName = uniqueName(name || 'RD Report-Gateway', await flow.assets(orgId, packageId));
   const description = `Laufzeit für das IFS External Reports Gateway. ${rdTag('runtime')}`;
-  const item = type === 'automation'
-    ? await flow.createProduct(orgId, packageId, { name: finalName, type: 'automation', description })
-    : await flow.createAsset(orgId, packageId, { name: finalName, type: 'component', description });
+  let tagWarning = '';
+  const tag = found.tag || (await ensureTag(flow, orgId, RUNTIME_TAG, (w) => { tagWarning = w; }));
+  const item = await flow.createAsset(orgId, packageId, { name: finalName, type: 'component', description, tagIds: tag && tag.id ? [tag.id] : [] });
   const saved = await flow.saveNewFlow(orgId, item.id, designer);
-  return { id: item.id, name: finalName, gatewayCreated: gw.created, gatewayUpdated: gw.updated, ...saved };
+  return { id: item.id, name: finalName, existing: false, tagWarning, gatewayCreated: gw.created, gatewayUpdated: gw.updated, ...saved };
 }

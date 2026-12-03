@@ -326,9 +326,12 @@ $('rt-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const fileSystemConnector = state.connectors.find((c) => c.id === $('rt-fs').value);
     if (!ifsConnector) throw new Error('Bitte den IFS-Connector wählen.');
     if (!fileSystemConnector) throw new Error('Bitte einen File-System-Connector wählen.');
-    const r = await createRuntimeFlow({ flow, orgId: state.orgId, packageId: $('f-pkg').value, name: $('rt-name').value.trim(), type: $('rt-type').value, ifsConnector, fileSystemConnector, userId: state.userId });
+    const r = await createRuntimeFlow({ flow, orgId: state.orgId, packageId: $('f-pkg').value, name: $('rt-name').value.trim(), ifsConnector, fileSystemConnector, userId: state.userId });
     const box = document.createElement('div');
-    box.append(`„${r.name}“ angelegt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${r.gatewayCreated ? ' Modul RdGateway angelegt und committet.' : r.gatewayUpdated ? ' Modul RdGateway aktualisiert und committet.' : ''} `);
+    const gwText = r.gatewayCreated ? ' Modul RdGateway angelegt und committet.' : r.gatewayUpdated ? ' Modul RdGateway aktualisiert und committet.' : '';
+    box.append(r.existing
+      ? `Laufzeit-Flow „${r.name}“ (Tag IfsReportGateway) ist vorhanden und wird genutzt, nichts angelegt.${gwText} `
+      : `„${r.name}“ angelegt, getaggt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${gwText}${r.tagWarning ? ' ' + r.tagWarning : ''} `);
     const a = document.createElement('a');
     a.href = designerUrl(state.orgId, r.id);
     a.target = '_blank';

@@ -82,16 +82,15 @@
     <!-- 4. Laufzeit-Flow -->
     <section class="card is-disabled" id="card-rt">
       <div class="card-head">
-        <span class="num">4</span><h2>Laufzeit-Flow anlegen</h2>
-        <span class="info-tip right" tabindex="0"><span class="tip">Einmal je Package: neuer Flow mit den Gateway-Parametern als Start (traceId, reportKey, dataKey, layoutName, printJobKey, language, numberFormatting). Holt das XML (Einmal-Token), baut das HTML über RdReports, rendert das PDF und lädt es zu IFS hoch. Legt bei Bedarf das Modul „RdGateway“ an. Nur speichern, du committest im Designer.</span></span>
+        <span class="num">4</span><h2>Laufzeit-Flow (Gateway-Endpunkt)</h2>
+        <span class="info-tip right" tabindex="0"><span class="tip">Es gibt genau einen Laufzeit-Flow, erkennbar am Flow-Tag „IfsReportGateway“. Ist er da, wird er genutzt und nicht verändert (neue Reports erweitern nur das Modul RdReports). Sonst wird er neu angelegt: Flow (Component) mit den Gateway-Parametern als Start (traceId, reportKey, dataKey, layoutName, printJobKey, language, numberFormatting). Holt das XML (Einmal-Token), baut das HTML über RdReports, rendert das PDF und lädt es zu IFS hoch. Legt bei Bedarf das Modul „RdGateway“ an. Nur speichern, du committest im Designer. Die Automation (Webhook) legst du selbst an und rufst darin diesen Flow auf.</span></span>
       </div>
       <div class="grid2">
         <div class="field"><label for="rt-ifs">IFS-Connector <span class="info-tip" tabindex="0"><span class="tip">REST-Connector zur IFS-Instanz, am besten mit dem Service-User des Gateways (IFS_reporting_external / IFSFNDTPIINT) und der Projection ReportGatewayHandler.</span></span></label><select id="rt-ifs"></select></div>
         <div class="field"><label for="rt-fs">File-System-Connector</label><select id="rt-fs"></select></div>
-        <div class="field"><label for="rt-type">Art</label><select id="rt-type"><option value="component">Flow (Component) – zuerst anlegen</option><option value="automation">Automation (Webhook für IFS) – noch in Arbeit</option></select></div>
         <div class="field"><label for="rt-name">Name</label><input id="rt-name" type="text" value="RD Report-Gateway"></div>
       </div>
-      <div class="actions"><button id="rt-go">Laufzeit-Flow anlegen</button></div>
+      <div class="actions"><button id="rt-go">Laufzeit-Flow prüfen / anlegen</button></div>
       <div id="rt-msg"></div>
     </section>
   </main>

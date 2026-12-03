@@ -62,15 +62,15 @@ try {
   // Jede Auswahlliste hat einen Sofort-Filter; Auswahl im Filter setzt das <select> und löst change aus
   const plain = await page.$$eval('select:not([hidden])', (els) => els.filter((e) => !(e.nextElementSibling && e.nextElementSibling.classList.contains('combo-select'))).map((e) => e.id));
   check('Alle Auswahllisten mit Sofort-Filter', plain.length === 0, plain.join(','));
-  const typeBox = page.locator('#rt-type + .combo-select input');
+  const typeBox = page.locator('#rt-ifs + .combo-select input');
   await typeBox.click();
-  await typeBox.fill('comp');
-  await page.waitForFunction(() => document.querySelectorAll('#rt-type + .combo-select .combo-option').length === 1, null, { timeout: 3000 }).catch(() => {});
-  const typeOpts = await page.$$eval('#rt-type + .combo-select .combo-option', (els) => els.map((e) => e.textContent));
-  await page.click('#rt-type + .combo-select .combo-option');
-  check('Sofort-Filter: filtert und setzt Wert', typeOpts.length === 1 && (await page.inputValue('#rt-type')) === 'component', typeOpts.join('|'));
-  await page.selectOption('#rt-type', 'automation');
-  check('Sofort-Filter folgt dem Wert aus dem Code', /Automation/.test(await typeBox.inputValue()));
+  await typeBox.fill('cloud');
+  await page.waitForFunction(() => document.querySelectorAll('#rt-ifs + .combo-select .combo-option').length === 1, null, { timeout: 3000 }).catch(() => {});
+  const typeOpts = await page.$$eval('#rt-ifs + .combo-select .combo-option', (els) => els.map((e) => e.textContent));
+  await page.click('#rt-ifs + .combo-select .combo-option');
+  check('Sofort-Filter: filtert und setzt Wert', typeOpts.length === 1 && (await page.inputValue('#rt-ifs')) === 'con-ifs', typeOpts.join('|'));
+  await page.evaluate(() => { document.getElementById('rt-ifs').value = ''; });
+  check('Sofort-Filter folgt dem Wert aus dem Code', !/IFS Cloud/.test(await typeBox.inputValue()), await typeBox.inputValue());
   await page.fill('#pkg-combo input', 'report');
   await page.click('#pkg-combo .combo-option:has-text("IFS Report Designer")');
   await page.waitForFunction((id) => document.getElementById('f-pkg').value === id, pkg.id);
@@ -149,13 +149,16 @@ try {
   // 4. Laufzeit-Flow
   await page.selectOption('#rt-ifs', 'con-ifs');
   const commitsBefore = mock.state.commits.length;
-  await page.selectOption('#rt-type', 'automation');
   await page.click('#rt-go');
   await page.waitForSelector('#rt-msg .msg', { timeout: 20000 });
   const rtMsg = await page.innerText('#rt-msg');
-  const auto = [...mock.state.items.values()].find((i) => i.type === 'automation');
+  const auto = [...mock.state.items.values()].find((i) => i.type === 'component' && /Report-Gateway/.test(i.name));
+  const rtTag = mock.state.tags.find((t) => t.name === 'IfsReportGateway');
   const gw = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdGateway');
-  check('Laufzeit-Automation angelegt und gespeichert', /angelegt und gespeichert/.test(rtMsg) && auto && auto.data.some((e) => e.type === 'step-created'), rtMsg);
+  check('Laufzeit-Flow als Component angelegt, Tag IfsReportGateway gesetzt', /angelegt, getaggt und gespeichert/.test(rtMsg) && rtTag && auto && auto.tagIds.includes(rtTag.id) && auto && auto.data.some((e) => e.type === 'step-created'), rtMsg);
+  const tagOf = (n) => (mock.state.tags.find((t) => t.name === n) || {}).id;
+  const rmod = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdReports');
+  check('Module tragen eigene Tags (IfsReportDesigns, IfsReportGatewayCalls)', rmod && tagOf('IfsReportDesigns') && rmod.tagIds.includes(tagOf('IfsReportDesigns')) && gw && tagOf('IfsReportGatewayCalls') && gw.tagIds.includes(tagOf('IfsReportGatewayCalls')));
   check('RdGateway angelegt und committet, Automation nicht committet', gw && mock.state.commits.length === commitsBefore + 1 && mock.state.commits.at(-1).id === gw.id && !mock.state.commits.some((c) => c.id === auto.id));
   const rtSteps = auto ? auto.data.filter((e) => e.type === 'step-created') : [];
   const rtScripts = rtSteps.filter((s) => s.stepType === 'script').map((s) => s.configuration.script).join('\n');
@@ -167,8 +170,8 @@ try {
   check('Laufzeit: vorhandener Start-Step übernommen, Gateway-Parameter gesetzt, Pfeil ab Start', rtStart.length === 1 && cfg && cfg.stepId === rtStart[0].id && /printJobKey/.test(cfg.configuration.startConfiguration.expression) && auto.data.some((e) => e.type === 'arrow-created' && e.fromStep === rtStart[0].id));
   check('Laufzeit: beide Module eingebunden', auto && auto.data.filter((e) => e.type === 'module-added').length === 2);
   await page.click('#rt-go');
-  await page.waitForFunction(() => /\(2\)/.test(document.getElementById('rt-msg').innerText), null, { timeout: 20000 });
-  check('Zweiter Laufzeit-Flow: neuer Name, RdGateway unverändert', [...mock.state.items.values()].filter((i) => i.type === 'automation').length === 2 && mock.state.commits.length === commitsBefore + 1);
+  await page.waitForFunction(() => /vorhanden und wird genutzt/.test(document.getElementById('rt-msg').innerText), null, { timeout: 20000 });
+  check('Zweiter Klick: getaggter Flow wird genutzt, nichts Neues, RdGateway unverändert', [...mock.state.items.values()].filter((i) => i.type === 'component' && /Report-Gateway/.test(i.name)).length === 1 && mock.state.tags.filter((t) => t.name === 'IfsReportGateway').length === 1 && mock.state.commits.length === commitsBefore + 1);
   check('Kein DELETE/PATCH/PUT außer Modul-Branch', !mock.state.writes.some((w) => ['DELETE', 'PATCH'].includes(w.method) || (w.method === 'PUT' && !/branches/.test(w.path))));
   await page.screenshot({ path: path.join(OUT, 'flow-seite.png'), fullPage: true });
   check('Keine Skriptfehler', errors.length === 0, errors.join(' | '));

@@ -156,7 +156,8 @@ export function enhanceSelect(sel) {
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     }
   });
-  const label = sel.getAttribute('aria-label') || (sel.id && document.querySelector(`label[for="${sel.id}"]`)?.textContent.trim()) || '';
+  const lab = sel.id && document.querySelector(`label[for="${sel.id}"]`);
+  const label = sel.getAttribute('aria-label') || (lab ? Array.from(lab.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim() : '');
   if (label) combo.input.setAttribute('aria-label', label);
   const sync = () => {
     combo.setItems(itemsOf().filter((i) => !i.disabled));

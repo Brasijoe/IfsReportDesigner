@@ -12,6 +12,11 @@
 
 export const FLOW_BASE = 'https://build.novacura.com';
 const API = '/admin/application/api/v2/organisations';
+const TAGS = (orgId) => `/admin/tags/api/organizations/${orgId}/domains/applications/tags`;
+/** Flow-Tag des einen Laufzeit-Flows (Gateway-Endpunkt), live von Johannes gesetzt 2026-12-03. */
+export const RUNTIME_TAG = 'IfsReportGateway';
+/** Flow-Tags der Module (Johannes 2026-12-03: eigene Tags für die Module). */
+export const MODULE_TAGS = { reports: 'IfsReportDesigns', gateway: 'IfsReportGatewayCalls' };
 
 /** JWT-Ablauf (exp) minus 1 Minute, oder null. */
 export function jwtExpiresAt(token) {
@@ -119,9 +124,17 @@ export function createFlowClient({ getToken, fetchImpl = (...a) => fetch(...a), 
       return post(`${API}/${orgId}/packages`, { name, description }, `Package „${name}“ konnte nicht angelegt werden`);
     },
     /** Neues Asset (module | component). */
-    async createAsset(orgId, packageId, { name, description = '', type }) {
+    async createAsset(orgId, packageId, { name, description = '', type, tagIds = [] }) {
       const color = type === 'module' ? '#4031F8' : '#0A68FF';
-      return post(assetsPath(orgId, packageId), { name, description, color, type, tagIds: [] }, `${type} „${name}“ konnte nicht angelegt werden`);
+      return post(assetsPath(orgId, packageId), { name, description, color, type, tagIds }, `${type} „${name}“ konnte nicht angelegt werden`);
+    },
+    /** Flow-Tags der Organisation (eigener Dienst; Assets tragen nur tagIds). */
+    async tags(orgId) {
+      const list = await json(TAGS(orgId), 'Tags konnten nicht gelesen werden');
+      return Array.isArray(list) ? list : [];
+    },
+    async createTag(orgId, name) {
+      return post(TAGS(orgId), { name, color: '#141635' }, `Tag „${name}“ konnte nicht angelegt werden`);
     },
     /** Neues Product (application | automation | page), nur in einem Package. */
     async createProduct(orgId, packageId, { name, description = '', type }) {
