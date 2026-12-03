@@ -146,7 +146,19 @@ export function createFlowClient({ getToken, fetchImpl = (...a) => fetch(...a), 
       if (!steps) throw new FlowError('Flow ohne Steps – es wird nichts gespeichert.');
       const current = await api.designer(orgId, itemId);
       const existing = Array.isArray(current.data) ? current.data.filter((e) => e.type === 'step-created' || e.type === 'arrow-created') : [];
-      if (existing.length) throw new FlowError('Das Ziel hat schon Steps. Bestehende Flows werden nie überschrieben – es wurde nichts gespeichert.');
+      // Flow legt neue Apps/Automationen mit einem leeren Start-Step an. Den übernehmen wir:
+      // unser Start-Step entfällt, seine Konfiguration kommt per configuration-changed, Pfeile zeigen auf ihn.
+      const lone = existing.length === 1 && existing[0].type === 'step-created' && existing[0].stepType === 'start' ? existing[0] : null;
+      if (existing.length && !lone) throw new FlowError('Das Ziel hat schon Steps. Bestehende Flows werden nie überschrieben – es wurde nichts gespeichert.');
+      if (lone) {
+        const ours = flow.data.find((e) => e.type === 'step-created' && e.stepType === 'start');
+        if (ours) {
+          const rest = flow.data.filter((e) => e !== ours);
+          const remapped = JSON.parse(JSON.stringify(rest).split(ours.id).join(lone.id));
+          const cfg = ours.configuration ? [{ type: 'configuration-changed', stepId: lone.id, configuration: ours.configuration }] : [];
+          flow = { ...flow, data: [...cfg, ...remapped] };
+        }
+      }
       const payload = {
         assets: flow.assets || [],
         parameterTypeExpression: flow.parameterTypeExpression || '{}',
@@ -169,10 +181,13 @@ export function createFlowClient({ getToken, fetchImpl = (...a) => fetch(...a), 
       const want = flow.data.filter((e) => e.type === 'step-created' || e.type === 'arrow-created');
       const missing = want.filter((e) => !ids.has(e.id));
       const stepsAfter = (after.data || []).filter((e) => e.type === 'step-created').length;
+      if (lone && (after.data || []).some((e) => e.type === 'step-created' && e.stepType === 'start' && e.id !== lone.id)) {
+        throw new FlowError('Gespeichert, aber es gibt jetzt zwei Start-Steps. Bitte im Designer prüfen.');
+      }
       if (missing.length || stepsAfter !== steps) {
         throw new FlowError(`Gespeichert, aber beim Zurücklesen stimmen die Steps nicht (${stepsAfter} statt ${steps}, ${missing.length} fehlen). Bitte im Designer prüfen.`);
       }
-      return { steps: stepsAfter, arrows: want.length - steps };
+      return { steps: stepsAfter, arrows: want.filter((e) => e.type === 'arrow-created').length };
     },
 
     async moduleSource(orgId, packageId, assetId) {

@@ -73,7 +73,7 @@ try {
   const app = [...mock.state.items.values()].find((i) => i.type === 'application');
   check('App liegt im Package, Typ application', app && app.packageId === pkg.id);
   const steps = app ? app.data.filter((e) => e.type === 'step-created') : [];
-  check('4 Steps: start, script, user, end', steps.map((s) => s.stepType).join(',') === 'start,script,user,end');
+  check('4 Steps: start, script, user, end (Start-Step der neuen App übernommen)', steps.map((s) => s.stepType).join(',') === 'start,script,user,end' && app.data.filter((e) => e.type === 'step-created' && e.stepType === 'start').length === 1);
   const script = steps.find((s) => s.stepType === 'script');
   check('Script-Step mit File-System-Connector', script && script.configuration.connector.id === 'con-fs' && script.configuration.targetVariableName === 'testPdfs');
   check('Script ruft convertHtmlToPdf und mergePdfs auf', script && /FileSystem\.convertHtmlToPdf/.test(script.configuration.script) && /FileSystem\.mergePdfs/.test(script.configuration.script));
@@ -143,6 +143,9 @@ try {
   const rtSteps = auto ? auto.data.filter((e) => e.type === 'step-created') : [];
   const rtScripts = rtSteps.filter((s) => s.stepType === 'script').map((s) => s.configuration.script).join('\n');
   check('Laufzeit: getFullXml, render, convertHtmlToPdf, uploadPdf', /getFullXml/.test(rtScripts) && /RdReports\.render/.test(rtScripts) && /convertHtmlToPdf/.test(rtScripts) && /uploadPdf/.test(rtScripts));
+  const rtStart = rtSteps.filter((x) => x.stepType === 'start');
+  const cfg = auto && auto.data.find((e) => e.type === 'configuration-changed');
+  check('Laufzeit: vorhandener Start-Step übernommen, Gateway-Parameter gesetzt, Pfeil ab Start', rtStart.length === 1 && cfg && cfg.stepId === rtStart[0].id && /printJobKey/.test(cfg.configuration.startConfiguration.expression) && auto.data.some((e) => e.type === 'arrow-created' && e.fromStep === rtStart[0].id));
   check('Laufzeit: beide Module eingebunden', auto && auto.data.filter((e) => e.type === 'module-added').length === 2);
   await page.click('#rt-go');
   await page.waitForFunction(() => /\(2\)/.test(document.getElementById('rt-msg').innerText), null, { timeout: 20000 });
@@ -163,7 +166,7 @@ try {
   const { createFlowClient } = await import('../src/lib/flow-connect.js');
   const m = createMockFlow();
   const it = m.newItem({ kind: 'products', packageId: 'p', name: 'Alt', type: 'application' });
-  it.data = [{ type: 'step-created', id: 'x', stepType: 'start' }];
+  it.data = [{ type: 'step-created', id: 'x', stepType: 'start' }, { type: 'step-created', id: 'y', stepType: 'end' }];
   const fetchImpl = async (u, o = {}) => {
     let res;
     const route = { request: () => ({ url: () => u, method: () => o.method || 'GET', headers: () => Object.fromEntries(Object.entries(o.headers || {}).map(([k, v]) => [k.toLowerCase(), v])), postData: () => o.body }), fulfill: (r) => { res = r; } };
