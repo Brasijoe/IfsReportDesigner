@@ -21,14 +21,16 @@ export async function buildReportsCode({ existingSource = '', entry, doc = docum
   const warnings = [];
   const items = [];
   for (const e of all) {
-    const tpl = buildTemplate(e.design, e.shape, { doc });
+    const tpl = buildTemplate(e.design, e.shape, { doc, paging: e.paging || null });
     if (sameKey(e, entry)) warnings.push(...tpl.warnings);
     items.push({ reportId: e.reportId, layoutName: e.layoutName || '', name: e.name || '', tpl, packed: await pack(e) });
   }
   const code = generateReportsModule(items);
   const lint = lintFlowScript(code);
   if (lint.length) throw new Error('Erzeugter Code ist fehlerhaft (Generator-Fehler, nichts gespeichert): ' + lint.slice(0, 3).join('; '));
-  return { code, warnings, reports: all.map((e) => `${e.reportId}${e.layoutName ? ' / ' + e.layoutName : ''}`) };
+  const mine = items.find((i) => sameKey(i, entry));
+  const paging = mine && mine.tpl.paged ? (mine.tpl.paged.rows ? `Seitenumbruch durch Flow: ${mine.tpl.paged.rows.first} Zeilen auf Seite 1, ${mine.tpl.paged.rows.next} je Folgeseite.` : 'Seitenumbruch durch Flow: keine Liste gefunden, eine Seite.') : 'Eine Seite je Report (Kopf oben, Fuß am Ende).';
+  return { code, warnings, paging, reports: all.map((e) => `${e.reportId}${e.layoutName ? ' / ' + e.layoutName : ''}`) };
 }
 
 async function findModule(flow, orgId, packageId, name) {

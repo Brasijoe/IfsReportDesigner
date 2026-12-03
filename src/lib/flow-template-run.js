@@ -114,6 +114,7 @@ function ev(x, c, env) {
       if (x.e.type === 'num') return v === 0;
       return !v;
     }
+    case 'rows': return c.rows || [];
     case 'page': return c.page || 1;
     case 'pages': return c.pages || 1;
     default: throw new Error('Unbekannter Vorlagen-Knoten ' + x.k);
@@ -144,6 +145,53 @@ function run(list, c, env) {
     }
   }
   return out;
+}
+
+/** Seitenzahl wie im FlowScript (rdPageCount): n Zeilen, F auf Seite 1, N je Folgeseite, P Zeilen-Äquivalent für den Rest. */
+export function pageCount(n, F, N, P) {
+  if (n <= F) return n + P <= F ? 1 : 2;
+  const rest = n - F;
+  const full = Math.ceil(rest / N);
+  const lastRows = rest - (full - 1) * N;
+  return 1 + full + (lastRows + P > N ? 1 : 0);
+}
+
+/** Vorlage mit Seitenumbruch durch Flow → HTML je Seite (wie RdResult.pages). */
+export function runTemplatePages(tpl, xmlDoc, { locale = 'en-US', images = [] } = {}) {
+  const pg = tpl.paged;
+  if (!pg) return [runTemplate(tpl, xmlDoc, { locale, images })];
+  const base = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images };
+  const wrap = (c, k, inner) => tpl.head + pg.pageOpen + run(k === 1 ? pg.first.head : pg.next.head, c, {}) + inner + run(k === 1 ? pg.first.foot : pg.next.foot, c, {}) + pg.pageClose + tail(tpl);
+  if (!pg.split) return [wrap({ ...base, page: 1, pages: 1 }, 1, run(pg.body, { ...base, page: 1, pages: 1 }, {}))];
+  const sp = pg.split;
+  const all = !sp.cond || ev(sp.cond, base, {}) ? ev(sp.src, base, {}) : [];
+  const { first: F, next: N, post: P } = pg.rows;
+  const pc = pageCount(all.length, F, N, P);
+  const out = [];
+  for (let k = 1; k <= pc; k++) {
+    const rows = k === 1 ? all.slice(0, F) : all.slice(F + (k - 2) * N, F + (k - 1) * N);
+    const c = { ...base, page: k, pages: pc, rows };
+    out.push(wrap(c, k, run(k === 1 ? sp.pre : sp.reopen, c, {}) + run([sp.rowsBody], c, {}) + (k === pc ? run(sp.post, c, {}) : sp.close)));
+  }
+  return out;
+}
+const tail = (tpl) => tpl.tail;
+
+/** Bildnamen, die der Report braucht (wie RdReports.images). */
+export function imageNames(tpl, xmlDoc) {
+  const c = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), page: 1, pages: 1 };
+  const names = [];
+  const walk = (list, env) => {
+    for (const n of list) {
+      if (n.t === 'img') names.push(...n.cands.map((x) => ev(x, c, env)), n.file || '');
+      else if (n.t === 'if') walk(n.body, env);
+      else if (n.t === 'each') for (const e of ev(n.src, c, env)) walk(n.body, { ...env, [n.v]: [e] });
+      else if (n.t === 'last') walk(n.body, { ...env, [n.v]: ev(n.src, c, env).slice(-1) });
+    }
+  };
+  walk(tpl.body, {});
+  const seen = new Set();
+  return names.map((s) => String(s).split(/[\\/]/).pop().trim()).filter((s) => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()));
 }
 
 /** Vorlage + Report-XML (Dokument) → HTML wie zur Laufzeit in Flow. */

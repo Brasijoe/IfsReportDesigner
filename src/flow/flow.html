@@ -67,6 +67,8 @@
       <div id="pub-job" class="msg info">Noch kein Report gewählt. Im Side Panel Report und Layout wählen und den Designer öffnen.</div>
       <div class="grid2">
         <div class="field"><label for="pub-design">Design</label><select id="pub-design"></select></div>
+        <div class="field"><label for="pub-paging">Seiten <span class="info-tip" tabindex="0"><span class="tip">Seitenumbruch durch Flow: jede Seite wird einzeln gerendert, mit Kopf und Fuß (erste/weitere Seite) und „Seite n von N“; die Hauptliste wird nach Zeilen je Seite geteilt, danach werden die Seiten zusammengefügt. Zeilen je Seite leer = aus den Höhen im Design geschätzt.</span></span></label><select id="pub-paging"><option value="flow">Seitenumbruch durch Flow</option><option value="off">Eine Seite (Kopf oben, Fuß am Ende)</option></select></div>
+        <div class="field"><label>Zeilen je Seite (erste / weitere)</label><div class="grid2"><input id="pub-rows1" type="number" min="1" placeholder="auto"><input id="pub-rows2" type="number" min="1" placeholder="auto"></div></div>
         <div class="field"><label for="pub-layout">Gateway-Layout <span class="info-tip" tabindex="0"><span class="tip">Name des .irg-Layouts in IFS (layoutName im Gateway-Aufruf). Leer = dieses Design gilt für alle Gateway-Layouts des Reports.</span></span></label><input id="pub-layout" type="text" placeholder="z. B. CustomerOrderConfRep.irg (leer = alle)"></div>
       </div>
       <div class="actions">

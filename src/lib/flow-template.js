@@ -11,7 +11,7 @@
 // Ausdrücke (expr.js) werden in typisierte Knoten übersetzt, die direkt auf dem IFS-XML arbeiten
 // (Elementlisten wie XPath, kein JSON nötig). Aus der Vorlage erzeugen flow-codegen.js den
 // FlowScript-Code und flow-template-run.js eine JS-Ausführung für Tests und Vorschau.
-import { exportConnect } from './html-export.js';
+import { exportConnect, toPt } from './html-export.js';
 import { parse } from './expr.js';
 
 // ---------- Daten zum Ausmessen ----------
@@ -242,7 +242,7 @@ function indexDesign(design) {
  * Design + Form → { head, tail, body: Vorlage[], css, options, warnings }.
  * shape: Form des Daten-JSON (data-json.js shapeFromModel). doc: DOM-Dokument zum Rendern.
  */
-export function buildTemplate(design, shape, { doc = document, pageType = 'first', title } = {}) {
+export function buildTemplate(design, shape, { doc = document, pageType = 'first', title, paging = null } = {}) {
   if (!shape) throw new Error('Ohne Schema (.xsd) kann die Flow-Vorlage nicht erzeugt werden.');
   const warnings = new Set();
   const warn = (m) => warnings.add(m);
@@ -296,7 +296,7 @@ export function buildTemplate(design, shape, { doc = document, pageType = 'first
       return group.flatMap((tr) => element(tr, scope));
     }
     const r = repeatScope(table, scope);
-    return [{ t: 'each', src: r.src, v: r.v, body: group.flatMap((tr) => element(tr, r.inner)) }];
+    return [{ t: 'each', src: r.src, v: r.v, tableId: table.id, top: scope.items.length === 0, body: group.flatMap((tr) => element(tr, r.inner)) }];
   }
 
   function element(n, scope) {
@@ -362,15 +362,173 @@ export function buildTemplate(design, shape, { doc = document, pageType = 'first
   const html = ex.html;
   const at = html.indexOf('<body>') + '<body>'.length;
   const end = html.lastIndexOf('</body>');
+  let paged = null;
+  if (paging && paging.mode === 'flow') {
+    paged = buildPaging({ design, shape, ex, doc, title, element, scope, paging, warn });
+  }
   return {
     reportId: shape.reportId,
     head: html.slice(0, at) + '\n',
     tail: '\n' + html.slice(end),
     body,
+    paged,
     css: ex.css,
     options: ex.options,
     warnings: [...ex.warnings.filter((w) => !/Bild\(er\) ohne Datei/.test(w)), ...warnings]
   };
+}
+
+// ---------- Seitenumbruch durch Flow ----------
+// Jede Seite wird einzeln gerendert: Kopf (erste/weitere Seite) + Teil des Fließbereichs + Fuß.
+// Die Hauptliste (größte Wiederholung im Fließbereich) wird in Seiten zu je n Zeilen geteilt;
+// auf Folgeseiten werden die offenen Tags samt Tabellenkopf wieder geöffnet.
+
+const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g;
+
+function sheetParts(ex, element, scope) {
+  const out = { open: openTag(ex.bodyNode), head: [], body: null, foot: [] };
+  let seenBody = false;
+  for (const k of Array.from(ex.bodyNode.children)) {
+    if (k.dataset.rdHolder === 'body') {
+      out.body = element(k, scope);
+      seenBody = true;
+    } else (seenBody ? out.foot : out.head).push(...element(k, scope));
+  }
+  return { open: out.open, head: merge(out.head), body: out.body ? merge(out.body) : [], foot: merge(out.foot) };
+}
+
+const valCount = (list) => list.reduce((a, n) => a + (n.t === 'val' ? 1 : 0) + (n.body ? valCount(n.body) : 0), 0);
+
+/** Hauptliste finden: oberste Wiederholung (nicht in einer anderen) mit den meisten Werten. */
+function findMain(list, path = [], found = []) {
+  for (const n of list) {
+    if (n.t === 'each' && n.top) found.push({ node: n, path, score: valCount(n.body) });
+    else if (n.t === 'if') findMain(n.body, [...path, n], found);
+  }
+  return found;
+}
+
+/** Liste an der Hauptliste teilen; if-Hüllen auf dem Weg werden auf beide Seiten verteilt. */
+function splitAt(list, target) {
+  for (let i = 0; i < list.length; i++) {
+    const n = list[i];
+    if (n === target) return { pre: list.slice(0, i), post: list.slice(i + 1), conds: [] };
+    if (n.t === 'if' && contains(n.body, target)) {
+      const r = splitAt(n.body, target);
+      return {
+        pre: [...list.slice(0, i), { t: 'if', c: n.c, body: r.pre, split: true }],
+        post: [{ t: 'if', c: n.c, body: r.post, split: true }, ...list.slice(i + 1)],
+        conds: [n.c, ...r.conds]
+      };
+    }
+  }
+  return null;
+}
+const contains = (list, target) => list.some((n) => n === target || (n.t === 'if' && contains(n.body, target)));
+
+/** Offene Tags am Ende von pre (nur lit und geteilte if-Hüllen zählen; andere Teile sind geschlossen). */
+function openStack(list, stack = []) {
+  for (const n of list) {
+    if (n.t === 'lit') {
+      TAG_RE.lastIndex = 0;
+      let m;
+      while ((m = TAG_RE.exec(n.s))) {
+        const tag = m[2].toLowerCase();
+        if (VOID.has(tag)) continue;
+        if (!m[1]) stack.push({ tag, text: m[0], node: n, offset: m.index });
+        else {
+          const at = stack.map((x) => x.tag).lastIndexOf(tag);
+          if (at >= 0) stack.splice(at);
+        }
+      }
+    } else if (n.t === 'if' && n.split) openStack(n.body, stack);
+  }
+  return stack;
+}
+
+/** Ab einer Stelle (lit + Versatz) bis zum Ende von pre. */
+function sliceFrom(list, mark) {
+  for (let i = 0; i < list.length; i++) {
+    const n = list[i];
+    if (n === mark.node) return [{ t: 'lit', s: n.s.slice(mark.offset) }, ...list.slice(i + 1)];
+    if (n.t === 'if' && n.split) {
+      const r = sliceFrom(n.body, mark);
+      if (r) return [{ ...n, body: r }, ...list.slice(i + 1)];
+    }
+  }
+  return null;
+}
+
+function rowHeight(r) {
+  return toPt(r && r.height) || 14;
+}
+function elHeight(e) {
+  if (!e) return 0;
+  if (e.type === 'table') return [...((e.header && e.header.rows) || []), ...(e.rows || []), ...((e.footer && e.footer.rows) || [])].reduce((a, r) => a + rowHeight(r), 0);
+  return toPt(e.box && e.box.height) || 14;
+}
+const findIn = (els, id) => (els || []).findIndex((e) => e.id === id || (e.elements && findIn(e.elements, id) >= 0) || (e.rows && JSON.stringify(e.rows).includes(`"id":"${id}"`)));
+function findTable(els, id) {
+  for (const e of els || []) {
+    if (e.id === id) return e;
+    const sub = findTable(e.elements, id) || (e.rows || []).flatMap((r) => r.cells || []).map((c) => findTable(c.elements, id)).find(Boolean);
+    if (sub) return sub;
+  }
+  return null;
+}
+
+/** Zeilen je Seite aus den Höhen im Design schätzen (Sicherheitsabschlag 10 %). */
+export function estimateRows(design, tableId) {
+  const p = design.page || {};
+  const m = p.margin || {};
+  const pageH = (toPt(p.height) || toPt('29.7cm')) - (toPt(m.top || '1cm') + toPt(m.bottom || '1cm'));
+  const areaH = (type, before) => {
+    const refs = (design.pages && (design.pages[type] || Object.values(design.pages)[0])) || [];
+    const bi = refs.indexOf('page-body');
+    return refs.filter((r, i) => r !== 'page-body' && (before ? i < bi : i > bi)).reduce((a, r) => a + (toPt(design.areas && design.areas[r] && design.areas[r].height) || 0), 0);
+  };
+  const els = (design.body && design.body.elements) || [];
+  const table = findTable(els, tableId);
+  const topIdx = findIn(els, tableId);
+  // Zeilenhöhe je Eintrag: nur immer sichtbare Zeilen (bedingte Zusatzzeilen fängt der Abschlag ab)
+  const rowsAll = (table && table.rows) || [];
+  // und davon nur solche mit fester Höhe (Zeilen ohne Höhe wachsen mit dem Inhalt und sind meist leer).
+  const always = rowsAll.filter((r) => !r.visibleIf && !r.xpathVisible);
+  const sized = always.filter((r) => toPt(r.height));
+  const rowH = Math.max(10, (sized.length ? sized : always.length ? always.slice(0, 1) : rowsAll.slice(0, 1)).reduce((a, r) => a + rowHeight(r), 0) || 14);
+  const headH = ((table && table.header && table.header.rows) || []).reduce((a, r) => a + rowHeight(r), 0);
+  const preH = topIdx > 0 ? els.slice(0, topIdx).reduce((a, e) => a + elHeight(e), 0) : 0;
+  const postH = ((table && table.footer && table.footer.rows) || []).reduce((a, r) => a + rowHeight(r), 0) + (topIdx >= 0 ? els.slice(topIdx + 1).reduce((a, e) => a + elHeight(e), 0) : 0);
+  const fit = (h) => Math.max(1, Math.floor((h * 0.9) / rowH));
+  return {
+    first: fit(pageH - areaH('first', true) - areaH('first', false) - preH - headH),
+    next: fit(pageH - areaH('repeating', true) - areaH('repeating', false) - headH),
+    post: Math.ceil(postH / rowH)
+  };
+}
+
+function buildPaging({ design, shape, ex, doc, title, element, scope, paging, warn }) {
+  const first = sheetParts(ex, element, scope);
+  const hasRep = design.pages && design.pages.repeating;
+  const next = hasRep ? sheetParts(exportConnect(design, probeData(shape), { doc, pageType: 'repeating', template: true, title }), element, scope) : first;
+  const mains = findMain(first.body).sort((a, b) => b.score - a.score);
+  const base = { pageOpen: first.open, pageClose: '</div>', first: { head: first.head, foot: first.foot }, next: { head: next.head, foot: next.foot } };
+  if (!mains.length) {
+    warn('Seitenumbruch durch Flow: keine Liste im Fließbereich gefunden, eine Seite je Report.');
+    return { ...base, body: first.body, split: null, rows: null };
+  }
+  const main = mains[0].node;
+  const sp = splitAt(first.body, main);
+  const stack = openStack(sp.pre);
+  const ti = stack.map((x) => x.tag).lastIndexOf('table');
+  const reopen = ti >= 0
+    ? merge([{ t: 'lit', s: stack.slice(0, ti).map((x) => x.text).join('') }, ...sliceFrom(sp.pre, stack[ti])])
+    : [{ t: 'lit', s: stack.map((x) => x.text).join('') }];
+  const close = stack.map((x) => `</${x.tag}>`).reverse().join('');
+  const est = estimateRows(design, main.tableId);
+  const rows = { first: Number(paging.first) > 0 ? Math.floor(paging.first) : est.first, next: Number(paging.next) > 0 ? Math.floor(paging.next) : est.next, post: est.post };
+  const cond = sp.conds.reduce((a, c) => (a ? { k: 'and', l: a, r: c, type: 'b' } : c), null);
+  return { ...base, split: { pre: merge(sp.pre), post: merge(sp.post), reopen, close, src: main.src, cond, rowsBody: { ...main, src: { k: 'rows', type: 'n' } } }, rows, estimate: est };
 }
 
 /** Benachbarte lit-Stücke zusammenfassen (kleinerer Code). */

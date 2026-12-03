@@ -12,7 +12,7 @@ import { createFlowBuilder } from './flow-elements.js';
 
 export const MODULE_REPORTS = 'RdReports';
 export const MODULE_GATEWAY = 'RdGateway';
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 
 const vs = (s) => '@"' + String(s).replace(/"/g, '""') + '"';
 const ident = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
@@ -93,6 +93,7 @@ function E(x) {
       if (x.e.type === 't') return `(trim(${E(x.e)}) = "")`;
       if (x.e.type === 'num') return `(${E(x.e)} = 0)`;
       return `(not ${E(x.e)})`;
+    case 'rows': return 'c.rows';
     case 'page': return 'c.page';
     case 'pages': return 'c.pages';
     default: throw new Error('FlowScript: unbekannter Knoten ' + x.k);
@@ -128,6 +129,7 @@ function T(list, ind) {
       const px = (pt) => (pt ? String(Math.round(pt / 0.75)) : '0');
       return `rdImg(c.images, [${names.join(', ') || '""'}], "${px(n.wPt)}", "${px(n.hPt)}")`;
     }
+    if (n.t === 'imgname') return `rdImgNames([${n.names.map(E).concat(n.file ? [vs(n.file)] : []).join(', ') || '""'}])`;
     throw new Error('FlowScript: unbekannter Vorlagen-Teil ' + n.t);
   }).join(` &${nl}`);
 }
@@ -137,8 +139,8 @@ const HELPERS = String.raw`open XML;
 open Seq;
 
 type RdImage = { name: text, dataUrl: text };
-type RdCtx = { data: Element*, labels: Element*, info: Element*, params: Element*, vars: Element*, locale: text, images: RdImage*, page: number, pages: number };
-type RdResult = { html: text, css: text, pageSize: text, pageOrientation: text, pageWidth: number, pageHeight: number, marginTop: number, marginBottom: number, marginLeft: number, marginRight: number, warnings: text };
+type RdCtx = { data: Element*, labels: Element*, info: Element*, params: Element*, vars: Element*, locale: text, images: RdImage*, page: number, pages: number, rows: Element* };
+type RdResult = { html: text, pages: text*, css: text, pageSize: text, pageOrientation: text, pageWidth: number, pageHeight: number, marginTop: number, marginBottom: number, marginLeft: number, marginRight: number, warnings: text };
 
 private function rdKids(ns: Element*, n: text): Element* => flatten(ns.map(e => e.getNamedChildren(n)));
 private function rdVal(e: Element): text => isNull(e.value, "");
@@ -225,8 +227,23 @@ private function rdFmtDate(s: text, dp: text, tp: text, locale: text): text {
     return trim(a & " " & b);
 }
 
+private function rdBase(n: text): text => trim(last(split(last(split(n, "/")), chr(92))));
+private function rdImgNames(names: text*): text => join(names.map(n => rdBase(n)).filter(n => n != ""), "|") & "|";
+
+/** Seitenzahl: n Zeilen, f auf Seite 1, m je Folgeseite, p Zeilen-Aequivalent fuer den Rest nach der Liste. */
+private function rdPageCount(n: number, f: number, m: number, p: number): number {
+    if n <= f {
+        return case when n + p <= f then 1 else 2 end;
+    }
+    let full = ceil((n - f) / m);
+    let lastRows = (n - f) - (full - 1) * m;
+    return 1 + full + (case when lastRows + p > m then 1 else 0 end);
+}
+private function rdRows(all: Element*, k: number, f: number, m: number): Element* =>
+    case when k = 1 then take(all, f) else take(skip(all, f + (k - 2) * m), m) end;
+
 private function rdImg(images: RdImage*, names: text*, w: text, h: text): text {
-    let wanted = names.map(n => lower(trim(n))).filter(n => n != "");
+    let wanted = names.map(n => lower(rdBase(n))).filter(n => n != "");
     let hits = images.filter(i => lower(i.name) in wanted);
     if count(hits) = 0 {
         return "";
@@ -242,7 +259,7 @@ private function rdSec(root: Element, n: text): Element* => root.getNamedChildre
 private function rdContext(xmlText: text, reportId: text, locale: text, images: RdImage*): RdCtx {
     let root = parse(xmlText).root;
     if right(root.name.localName, 8) != "_REQUEST" {
-        return { data: [root], labels: rdSec(root, "#"), info: rdSec(root, "#"), params: rdSec(root, "#"), vars: rdSec(root, "#"), locale: locale, images: images, page: 1, pages: 1 };
+        return { data: [root], labels: rdSec(root, "#"), info: rdSec(root, "#"), params: rdSec(root, "#"), vars: rdSec(root, "#"), locale: locale, images: images, page: 1, pages: 1, rows: rdSec(root, "#") };
     }
     return {
         data: rdSec(root, reportId),
@@ -250,7 +267,7 @@ private function rdContext(xmlText: text, reportId: text, locale: text, images: 
         info: rdSec(root, "PROCESSING_INFO"),
         params: rdSec(root, reportId & "_DATA_ASSEMBLY_PARAMETERS"),
         vars: rdSec(root, reportId & "_ARCHIVE_VARIABLES"),
-        locale: locale, images: images, page: 1, pages: 1
+        locale: locale, images: images, page: 1, pages: 1, rows: rdSec(root, "#")
     };
 }
 
@@ -260,29 +277,88 @@ private function rdMissing(reportKey: text, layoutName: text) {
 }
 `;
 
-/** FlowScript-Code für einen Report (Funktion rd<N>). */
+/** Text-Funktion aus einer Vorlagen-Liste; große Listen in Teilfunktionen zu je 25 Teilen. */
+function textFn(name, list, out) {
+  const parts = [];
+  for (let i = 0; i < list.length; i += 25) parts.push(list.slice(i, i + 25));
+  if (parts.length <= 1) {
+    out.push(`private function ${name}(c: RdCtx): text =>\r\n    ${T(list, '    ')};\r\n`);
+    return;
+  }
+  parts.forEach((p, i) => out.push(`private function ${name}_${i + 1}(c: RdCtx): text =>\r\n    ${T(p, '    ')};\r\n`));
+  out.push(`private function ${name}(c: RdCtx): text => ${parts.map((_, i) => `${name}_${i + 1}(c)`).join(' & ')};\r\n`);
+}
+
+/** Nur die Bilder einer Vorlage (Schleifen und Bedingungen bleiben), für RdReports.images. */
+function imgOnly(list) {
+  const out = [];
+  for (const n of list) {
+    if (n.t === 'img') out.push({ t: 'imgname', names: n.cands, file: n.file });
+    else if (n.body) {
+      const body = imgOnly(n.body);
+      if (body.length) out.push({ ...n, body });
+    }
+  }
+  return out;
+}
+
+/** FlowScript-Code für einen Report (Funktion rd<N>, Bildnamen rd<N>_img). */
 function reportFunctions(entry, n) {
   const { tpl } = entry;
   const fn = `rd${n}`;
-  // Oberste Ebene in Teile zerlegen, damit kein Ausdruck riesig wird
-  const parts = [];
-  for (let i = 0; i < tpl.body.length; i += 25) parts.push(tpl.body.slice(i, i + 25));
   const out = [];
-  parts.forEach((p, i) => {
-    out.push(`private function ${fn}_${i + 1}(c: RdCtx): text =>\r\n    ${T(p, '    ')};\r\n`);
-  });
   const o = tpl.options;
   const l = o.layout;
   const m = o.margin;
-  out.push(`private function ${fn}(c: RdCtx): RdResult {
-    let body = ${parts.length ? parts.map((_, i) => `${fn}_${i + 1}(c)`).join(' & ') : '""'};
-    return {
-        html: ${vs(tpl.head)} & body & ${vs(tpl.tail)},
+  const result = (pagesExpr) => `{
+        html: first(${pagesExpr}),
+        pages: ${pagesExpr},
         css: ${vs(tpl.css)},
         pageSize: "${l.pageSize}", pageOrientation: "${l.pageOrientation}", pageWidth: ${l.pageWidth || 0}, pageHeight: ${l.pageHeight || 0},
         marginTop: ${m.marginTop}, marginBottom: ${m.marginBottom}, marginLeft: ${m.marginLeft}, marginRight: ${m.marginRight},
         warnings: ${vs((tpl.warnings || []).join(' | '))}
-    };
+    }`;
+  textFn(`${fn}_img`, imgOnly(tpl.body), out);
+  const pg = tpl.paged;
+  if (!pg) {
+    textFn(`${fn}_body`, tpl.body, out);
+    out.push(`private function ${fn}(c: RdCtx): RdResult {
+    let pages = [${vs(tpl.head)} & ${fn}_body(c) & ${vs(tpl.tail)}];
+    return ${result('pages')};
+}
+`);
+    return out.join('\r\n');
+  }
+  // Seitenumbruch durch Flow: jede Seite eigenes HTML
+  textFn(`${fn}_h1`, pg.first.head, out);
+  textFn(`${fn}_hn`, pg.next.head, out);
+  textFn(`${fn}_f1`, pg.first.foot, out);
+  textFn(`${fn}_fn`, pg.next.foot, out);
+  const wrap = (inner) => `${vs(tpl.head + pg.pageOpen)} & (case when c.page = 1 then ${fn}_h1(c) else ${fn}_hn(c) end) & ${inner} & (case when c.page = 1 then ${fn}_f1(c) else ${fn}_fn(c) end) & ${vs(pg.pageClose + tpl.tail)}`;
+  if (!pg.split) {
+    textFn(`${fn}_body`, pg.body, out);
+    out.push(`private function ${fn}(c: RdCtx): RdResult {
+    let pages = [${wrap(`${fn}_body(c)`)}];
+    return ${result('pages')};
+}
+`);
+    return out.join('\r\n');
+  }
+  const sp = pg.split;
+  textFn(`${fn}_pre`, sp.pre, out);
+  textFn(`${fn}_reopen`, sp.reopen, out);
+  textFn(`${fn}_rows`, [sp.rowsBody], out);
+  textFn(`${fn}_post`, sp.post, out);
+  const { first: F, next: N, post: P } = pg.rows;
+  out.push(`private function ${fn}_page(c: RdCtx): text =>
+    ${wrap(`(case when c.page = 1 then ${fn}_pre(c) else ${fn}_reopen(c) end) & ${fn}_rows(c) & (case when c.page = c.pages then ${fn}_post(c) else ${vs(sp.close)} end)`)};
+`);
+  out.push(`private function ${fn}(c: RdCtx): RdResult {
+    // Seitenumbruch durch Flow: ${F} Zeilen auf Seite 1, ${N} je Folgeseite
+    let all = ${sp.cond ? `case when ${E(sp.cond)} then ${E(sp.src)} else c.rows end` : E(sp.src)};
+    let pc = rdPageCount(count(all), ${F}, ${N}, ${P});
+    let pages = range(1, pc).map(k => ${fn}_page(c with { page: k, pages: pc, rows: rdRows(all, k, ${F}, ${N}) }));
+    return ${result('pages')};
 }
 `);
   return out.join('\r\n');
@@ -297,7 +373,8 @@ export function generateReportsModule(entries, { generatedAt = new Date().toISOS
     '/*',
     `IFS Report Designer – erzeugter Code (Generator v${GENERATOR_VERSION}, ${generatedAt}).`,
     'Nicht von Hand ändern: Die Extension erzeugt dieses Modul aus den Designs neu.',
-    'Aufruf: RdReports.render(reportKey, layoutName, xmlText, locale, images) -> RdResult',
+    'Aufruf: RdReports.render(reportKey, layoutName, xmlText, locale, images) -> RdResult (pages = HTML je Seite)',
+    '        RdReports.images(reportKey, layoutName, xmlText) -> Bildnamen für RdGateway.getImages',
     ...entries.map((e) => `rd-design ${e.reportId} ${e.layoutName || '*'} ${e.name || ''}`.trim()),
     '*/',
     ...entries.map((e) => `/*rd:${e.packed || ''}*/`),
@@ -308,6 +385,12 @@ export function generateReportsModule(entries, { generatedAt = new Date().toISOS
     'function render(reportKey: text, layoutName: text, xmlText: text, locale: text, images: RdImage*) {',
     ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return rd${i + 1}(rdContext(xmlText, "${ident(e.reportId)}", locale, images));\r\n    }`),
     '    return rdMissing(reportKey, layoutName);',
+    '}',
+    '',
+    '/** Bildnamen (Logos), die der Report für dieses XML braucht. Dateien holt RdGateway.getImages. */',
+    'function images(reportKey: text, layoutName: text, xmlText: text): text* {',
+    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return split(rd${i + 1}_img(rdContext(xmlText, "${ident(e.reportId)}", "en-US", [])), "|").filter(n => n != "");\r\n    }`),
+    '    return [];',
     '}',
     '',
     '/** Welche Reports dieses Modul kennt (zur Kontrolle). */',
@@ -440,6 +523,34 @@ function uploadPdf(printJobKey: number, traceId: text, dataKey: number, fileName
     }
     return PostResponse("/ReportGatewayHandler.svc/Upload", JSON.serialize({ PrintJobId: printJobKey, CorrelationId: traceId, ResultKey: dataKey, PdfTempLobId: lob.LobId }));
 }
+
+// ---------- Bilder (Logos) aus ReportImagesHandling ----------
+// Der Service-User des IFS-Connectors braucht Zugriff auf die Projection ReportImagesHandling.
+private function rdKey(s: text): text => "'" & urlEncode(replace(s, "'", "''")) & "'";
+private function rdMime(n: text): text {
+    let e = lower(last(split(n, ".")));
+    return case when e = "gif" then "image/gif" when e = "jpg" then "image/jpeg" when e = "jpeg" then "image/jpeg" when e = "bmp" then "image/bmp" else "image/png" end;
+}
+private function rdFile(url: text): text? {
+    let r = request(url, [], identity);
+    return case when r.statusCode = 200 then base64Encode(r.asBinary()) else null end;
+}
+private function rdImageData(reportKey: text, name: text): text? {
+    let own = rdFile("/ReportImagesHandling.svc/ReportImageSet(ReportId=" & rdKey(reportKey) & ",ImageName=" & rdKey(name) & ")/FileData");
+    return case when own != null then own else rdFile("/ReportImagesHandling.svc/ReportLogoSet(ImageName=" & rdKey(name) & ")/FileData") end;
+}
+private function rdDistinct(names: text*): text* {
+    let ns = names.map(n => trim(n)).filter(n => n != "");
+    let low = ns.map(n => lower(n));
+    return range(0, count(ns)).filter(i => not (first(skip(low, i)) in take(low, i))).map(i => first(skip(ns, i)));
+}
+
+/** Bilder holen (erst Report-Bild, dann Logo). Fehlende Bilder fehlen einfach im PDF. */
+function getImages(reportKey: text, names: text*) =>
+    rdDistinct(names)
+        .map(n => { name: n, data: rdImageData(reportKey, n) })
+        .filter(x => x.data != null)
+        .map(x => { name: x.name, dataUrl: "data:" & rdMime(x.name) & ";base64," & str(x.data) });
 `;
 }
 
@@ -460,26 +571,37 @@ export function buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, mo
     '// Einmal-Token: nicht wiederholen. Bei Fehler den Druck in IFS neu auslösen.',
     'return RdGateway.getFullXml(printJobKey, traceId);'
   ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Report-XML wird geholt …', after: start });
+  const imgs = f.script('Logos holen', 'reportImages', [
+    '// Bildnamen aus dem XML (laut Design), Dateien aus IFS ReportImagesHandling.',
+    'let names = RdReports.images(reportKey, layoutName, reportXml);',
+    'return RdGateway.getImages(reportKey, names);'
+  ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Logos werden geholt …', after: xml });
   const html = f.script('HTML bauen', 'report', [
-    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). Bilder folgen später.',
+    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). pages = HTML je Seite.',
     'let locale = isNullOrEmpty(numberFormatting, language);',
-    'return RdReports.render(reportKey, layoutName, reportXml, locale, []);'
-  ].join('\r\n'), { after: xml });
+    'return RdReports.render(reportKey, layoutName, reportXml, locale, reportImages);'
+  ].join('\r\n'), { after: imgs });
   const pdf = f.script('PDF rendern', 'pdf', [
     'open FileSystem;',
     '',
+    '// Jede Seite einzeln rendern (Kopf/Fuß/Seitenzahl je Seite), dann zusammenfügen.',
     'let fileName = reportKey & "_" & str(dataKey) & ".pdf";',
     'let margin = { marginTop: report.marginTop, marginBottom: report.marginBottom, marginLeft: report.marginLeft, marginRight: report.marginRight };',
-    'if report.pageSize = "Manual" {',
-    '    return FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: report.pageOrientation }, margin: margin });',
+    'let manual = report.pageSize = "Manual";',
+    'let pdfs = report.pages.map(h => case when manual',
+    '    then FileSystem.convertHtmlToPdf(fileName, h, { css: report.css, layout: { pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: report.pageOrientation }, margin: margin })',
+    '    else FileSystem.convertHtmlToPdf(fileName, h, { css: report.css, layout: { pageSize: report.pageSize, pageOrientation: report.pageOrientation }, margin: margin }) end);',
+    'let result = first(pdfs);',
+    'for p in skip(pdfs, 1) {',
+    '    set result = FileSystem.mergePdfs(fileName, { data: result.data }, { data: p.data });',
     '}',
-    'return FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: report.pageSize, pageOrientation: report.pageOrientation }, margin: margin });'
+    'return result;'
   ].join('\r\n'), { connector: fileSystemConnector, loadingMessage: 'PDF wird gerendert …', after: html });
   const up = f.script('PDF an IFS zurückgeben', 'upload', 'return RdGateway.uploadPdf(printJobKey, traceId, dataKey, pdf.filename, pdf.data);', { connector: ifsConnector, loadingMessage: 'PDF wird hochgeladen …', after: pdf });
   f.end({ after: up });
   f.annotation([
     'IFS Report Designer – Laufzeit-Flow (External Reports Gateway)',
-    'Start-Parameter = Gateway-Aufruf von IFS. Ablauf: XML holen (Einmal-Token) → HTML aus Modul RdReports → PDF (File System) → Upload an IFS.',
+    'Start-Parameter = Gateway-Aufruf von IFS. Ablauf: XML holen (Einmal-Token) → Logos holen → HTML je Seite aus Modul RdReports → PDF je Seite + zusammenfügen (File System) → Upload an IFS.',
     'Designs ändern nur das Modul RdReports, dieser Flow bleibt gleich.'
   ].join('\n'), { x: 0, y: 180 }, { width: 900, height: 120 });
   return f.toDesigner();

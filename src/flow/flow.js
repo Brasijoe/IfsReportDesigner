@@ -262,6 +262,10 @@ async function loadPub() {
   fillSelect($('pub-design'), opts, opts[0] && opts[0].value, opts.length ? null : '– kein Design gespeichert: im Designer bearbeiten –');
   const p = await prefs();
   $('pub-layout').value = (p.gatewayLayouts || {})[job.reportId] || '';
+  const pg = (p.paging || {})[job.reportId] || { mode: 'flow' };
+  $('pub-paging').value = pg.mode === 'off' ? 'off' : 'flow';
+  $('pub-rows1').value = pg.first || '';
+  $('pub-rows2').value = pg.next || '';
   updateCards();
 }
 
@@ -284,7 +288,9 @@ async function currentEntry() {
   }
   const layoutName = $('pub-layout').value.trim();
   await savePrefs({ gatewayLayouts: { ...((await prefs()).gatewayLayouts || {}), [job.reportId]: layoutName } });
-  return { reportId: job.reportId, layoutName, name: sel === 'work' ? `Arbeitskopie ${job.layoutName || ''}`.trim() : sel.slice(6), design, shape: state.shape, savedAt: new Date().toISOString() };
+  const paging = { mode: $('pub-paging').value, first: Number($('pub-rows1').value) || null, next: Number($('pub-rows2').value) || null };
+  await savePrefs({ paging: { ...((await prefs()).paging || {}), [job.reportId]: paging } });
+  return { reportId: job.reportId, layoutName, paging, name: sel === 'work' ? `Arbeitskopie ${job.layoutName || ''}`.trim() : sel.slice(6), design, shape: state.shape, savedAt: new Date().toISOString() };
 }
 
 $('pub-code').addEventListener('click', (e) => busy(e.currentTarget, async () => {
@@ -293,7 +299,7 @@ $('pub-code').addEventListener('click', (e) => busy(e.currentTarget, async () =>
     const built = await buildReportsCode({ entry: await currentEntry() });
     $('pub-pre').hidden = false;
     $('pub-pre').textContent = built.code.replace(/\/\*rd:[^*]*\*\//g, '/*rd:…*/');
-    message('pub-msg', built.warnings.length ? 'warn' : 'ok', `${Math.round(built.code.length / 1024)} KB FlowScript erzeugt.` + (built.warnings.length ? ' Hinweise: ' + built.warnings.join(' · ') : ''));
+    message('pub-msg', built.warnings.length ? 'warn' : 'ok', `${Math.round(built.code.length / 1024)} KB FlowScript erzeugt. ${built.paging}` + (built.warnings.length ? ' Hinweise: ' + built.warnings.join(' · ') : ''));
   } catch (err) {
     message('pub-msg', 'error', err.message);
   }
@@ -304,7 +310,7 @@ $('pub-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
   try {
     const entry = await currentEntry();
     const r = await publishReport({ flow, orgId: state.orgId, packageId: $('f-pkg').value, entry });
-    message('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+    message('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. ${r.paging} Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
   } catch (err) {
     message('pub-msg', 'error', err.message);
   }
