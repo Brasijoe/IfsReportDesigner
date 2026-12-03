@@ -114,8 +114,16 @@ export function testVariants() {
   v.push({
     key: 'merge', file: '06-seite-n-von-N-merge.pdf', title: 'Seiten einzeln + mergePdfs',
     question: '3 Seiten, jede mit Kopf und Fuß „Seite n von 3“, Übertrag. Sind es genau 3 Seiten in richtiger Reihenfolge?',
-    css: BASE_CSS + ' table.page { width: 100%; height: 700pt; } td.head { height: 40pt; background-color: #ffe680; } td.foot { height: 20pt; background-color: #cfe0ff; text-align: right; } td.body { vertical-align: top; }',
+    css: BASE_CSS + ' table.page { width: 100%; } td.head { height: 40pt; background-color: #ffe680; } td.foot { height: 20pt; background-color: #cfe0ff; text-align: right; } td.body { vertical-align: top; }',
     pages: Array.from({ length: N }, (_, i) => doc(`p${i + 1}`, `<table class="page" cellpadding="0" cellspacing="0"><tr><td class="head">KOPF Seite ${i + 1} – Übertrag: ${(i * 20 * 3.25 * 10.5).toFixed(2)}</td></tr><tr><td class="body">${grid(rows(20, i * 20 + 1))}</td></tr><tr><td class="foot">Seite ${i + 1} von ${N}</td></tr></table>`))
+  });
+  // Alternative ohne mergePdfs: eine HTML-Datei, Seitenblöcke mit <pagebreak /> getrennt (03 zeigte: das wirkt)
+  const block = (i) => `<table class="page" cellpadding="0" cellspacing="0"><tr><td class="head">KOPF Seite ${i + 1}</td></tr><tr><td class="body">${grid(rows(20, i * 20 + 1))}</td></tr><tr><td class="foot">Seite ${i + 1} von ${N}</td></tr></table>`;
+  v.push({
+    key: 'pagebreak', file: '07-seiten-pagebreak.pdf', title: 'Seitenblöcke mit <pagebreak />',
+    question: 'Genau 3 Seiten ohne Leerseite, jede mit Kopf und Fuß „Seite n von 3“?',
+    css: v[v.length - 1].css,
+    html: doc('pb', Array.from({ length: N }, (_, i) => block(i)).join('<pagebreak />'))
   });
   for (const x of v) {
     x.layout = A4;
