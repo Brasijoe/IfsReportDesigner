@@ -68,7 +68,7 @@ test('FlowScript: RdReports-Modul aus der Demo, Syntax grob gültig, Designs gep
   const code = generateReportsModule([{ reportId: 'DEMO_INVOICE_REP', layoutName: 'Demo.irg', name: 'Demo', tpl, packed }], { generatedAt: 'x' });
   eq(lintFlowScript(code), []);
   ok(/function render\(reportKey: text/.test(code), 'render()');
-  ok(code.includes('if reportKey = "DEMO_INVOICE_REP" and layoutName = @"Demo.irg"'), 'Dispatch');
+  ok(code.includes('if reportKey = "DEMO_INVOICE_REP" and layoutName = "Demo.irg"'), 'Dispatch');
   ok(code.includes('rdKids(rdKids(c.data, "LINES"), "LINE")'), 'zusammengefasste Liste als zwei Schritte');
   ok(!/`/.test(code), 'keine Template-Literale');
   const back = await unpack(packedDesignsOf(code)[0]);

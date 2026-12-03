@@ -99,10 +99,24 @@ export function createFlowBuilder({ userId, deterministic = false } = {}) {
   };
 }
 
-/** FlowScript-Verbatim-String @"…" (Anführungszeichen verdoppelt, {} wird nicht interpoliert). */
-// FlowScript kennt im Verbatim-String @"…" kein Escape für ". Darum: in HTML-Tags Attribute mit
-// einfachen Anführungszeichen schreiben, übrige " per chr(34) anhängen (live geprüft 2026-12-03).
+// Text als FlowScript-Ausdruck. Live geprüft (2026-12-03): Auch in @"…" werden { } als Ausdruck gelesen,
+// und für " gibt es kein Escape. Darum: normale "…"-Strings, und { } " \ sowie Zeilenumbrüche per chr(n).
+// In HTML-Tags werden Attribute vorher auf ' umgestellt (spart chr(34)).
+const SPECIAL = { '{': 123, '}': 125, '"': 34, '\\': 92, '\n': 10, '\r': 13, '\t': 9 };
 export const verbatim = (s) => {
   const t = String(s).replace(/<[^<>]+>/g, (tag) => tag.replace(/(\s[\w:.-]+)="([^"']*)"/g, "$1='$2'"));
-  return t.split('"').map((p) => '@"' + p + '"').join(' & chr(34) & ');
+  const out = [];
+  let buf = '';
+  for (const ch of t) {
+    if (SPECIAL[ch] !== undefined) {
+      if (buf) out.push('"' + buf + '"');
+      buf = '';
+      out.push(`chr(${SPECIAL[ch]})`);
+    } else buf += ch;
+  }
+  if (buf || !out.length) out.push('"' + buf + '"');
+  // lange Ketten in Zeilen zu je 20 Teilen umbrechen (lesbarer im Flow-Designer)
+  const lines = [];
+  for (let i = 0; i < out.length; i += 20) lines.push(out.slice(i, i + 20).join(' & '));
+  return lines.join(' &\r\n    ');
 };

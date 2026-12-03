@@ -22,6 +22,7 @@ export function lintFlowScript(code, { allowTemplates = false } = {}) {
         if (j >= code.length) { errors.push(`Zeile ${line}: Verbatim-String nicht geschlossen`); return errors; }
         if (code[j] === '"') {
           if (code[j + 1] === '"') errors.push(`Zeile ${line}: "" im Verbatim-String (FlowScript kennt kein Escape)`);
+          if (/[{}]/.test(code.slice(i + 2, j))) errors.push(`Zeile ${line}: { } im Verbatim-String (Flow liest sie als Ausdruck)`);
           break;
         }
         j++;
@@ -35,6 +36,7 @@ export function lintFlowScript(code, { allowTemplates = false } = {}) {
       const nl = code.indexOf('\n', i + 1);
       if (j < 0 || (nl >= 0 && nl < j)) { errors.push(`Zeile ${line}: String ${ch} nicht geschlossen`); return errors; }
       if (ch === '"' && /\\/.test(code.slice(i + 1, j))) errors.push(`Zeile ${line}: Backslash im String`);
+      if (/[{}]/.test(code.slice(i + 1, j))) errors.push(`Zeile ${line}: { } im String (Flow liest sie als Ausdruck)`);
       i = j;
       continue;
     }

@@ -5,7 +5,7 @@
 //   - Modul "RdGateway": GetFullXml (Einmal-Token!) und PDF-Upload über ReportGatewayHandler.
 //   - Laufzeit-Flow: Gateway-Aufruf → XML → HTML → PDF → Upload.
 // Regeln für den Code (FlowScript ist nicht JavaScript):
-//   - Texte immer als Verbatim-String @"…" (kein Escape für ": Attribute mit ', sonst chr(34)).
+//   - Texte als "…" mit chr() für { } " \\ und Zeilenumbrüche (Flow liest { } in Strings als Ausdruck, kein Escape für ").
 //   - Keine Template-Literale; Verkettung mit &.
 //   - Hilfsfunktionen mit Präfix rd, keine Namen eingebauter Funktionen.
 import { createFlowBuilder, verbatim } from './flow-elements.js';

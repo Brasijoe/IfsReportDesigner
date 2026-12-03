@@ -8,6 +8,7 @@
 //   - Bilder als data:-URL mit festen Maßen. Längen in pt.
 //   - Kopf nur auf Seite 1, Fuß am Ende (MVP; echte Kopf-/Fußzeilen kann der Connector nicht).
 import { createDesignRenderer } from './design-render.js';
+import { verbatim } from './flow-elements.js';
 
 const PT = { cm: 72 / 2.54, mm: 72 / 25.4, in: 72, pt: 1, pc: 12, px: 0.75 };
 /** Länge → pt (Zahl) oder null. */
@@ -294,9 +295,8 @@ ${body.outerHTML.replace(/<(table|\/table|tr|\/tr|div)\b/g, '\n<$1').replace(/^\
 /** HTML mit eingebettetem CSS – nur für Vorschau/Datei, nicht für den Connector. */
 export const withInlineCss = (html, css) => html.replace('</head>', `<style type="text/css">\n${css}\n</style>\n</head>`);
 
-/** FlowScript-Aufruf für den Script-Step (Connector File System). CSS als Verbatim-String @"…". */
+/** FlowScript-Aufruf für den Script-Step (Connector File System). CSS als Text mit chr() für { } ". */
 export function flowScriptCall({ css, options }, { fileName = 'report.pdf', htmlVar = 'html' } = {}) {
-  const verb = (s) => '@"' + String(s).replace(/"/g, '""') + '"';
   const l = options.layout;
   const layout = l.pageSize === 'Manual'
     ? `{ pageSize: "Manual", pageWidth: ${l.pageWidth}, pageHeight: ${l.pageHeight}, pageOrientation: "${l.pageOrientation}" }`
@@ -304,8 +304,8 @@ export function flowScriptCall({ css, options }, { fileName = 'report.pdf', html
   const m = options.margin;
   return `open FileSystem;
 
-// CSS getrennt (options.css); Verbatim-String, damit {} nicht als Interpolation gelesen wird
-let css = ${verb(css)};
+// CSS getrennt (options.css); { } und " per chr(), weil Flow sie in Strings als Ausdruck liest
+let css = ${verbatim(css)};
 let result = FileSystem.convertHtmlToPdf("${fileName}", ${htmlVar}, {
     css: css,
     layout: ${layout},
