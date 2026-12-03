@@ -108,6 +108,8 @@ export function createMockIfs({ fixtures, samplesDir }) {
     }
     if (rest === 'ReportArchive.svc/GetFullXml') {
       const id = JSON.parse(body).PrintJobId;
+      // wie IFS mit IEEE754Compatible=true: Edm.Decimal nur als Text
+      if (typeof id !== 'string') return json(route, { error: { message: 'Invalid json type: NUMBER for Edm.Decimal property: PrintJobId' } }, 400);
       if (id % 1000 === 900) return json(route, { value: 'XFULL' });
       return json(route, { error: { message: 'Kein volles XML (Mock)' } }, 400);
     }

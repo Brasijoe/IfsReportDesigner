@@ -144,7 +144,7 @@ export function createIfsApi(client, { pollMs = 1500, timeoutMs = 120000 } = {})
 
   /** Volles XML eines Druckauftrags: mit Hülle, PROCESSING_INFO und _TRANSLATIONS (Beschriftungen). */
   async function getFullXml(printJobId) {
-    const r = await client.post('ReportArchive.svc/GetFullXml', { PrintJobId: Number(printJobId) });
+    const r = await client.post('ReportArchive.svc/GetFullXml', { PrintJobId: String(printJobId) });
     return readXmlVirtual(r.value);
   }
 
