@@ -94,6 +94,8 @@ try {
   const deleted = new Set(app.data.filter((e) => e.type === 'arrow-deleted').map((e) => e.id));
   const arrows = app.data.filter((e) => e.type === 'arrow-created' && !deleted.has(e.id));
   check('Vorbelegter Pfeil Start→Platzhalter wird gelöscht', deleted.size === 1);
+  const ph = app.data.find((e) => e.type === 'placeholder-created');
+  check('Vorbelegter Platzhalter (Dummy-Schritt) wird gelöscht', ph && app.data.some((e) => e.type === 'step-deleted' && e.stepId === ph.id));
   const btnArrow = user.configuration.buttons[0].arrowId;
   check('3 Pfeile, Button-Pfeil zeigt auf End', arrows.length === 3 && arrows.some((a) => a.id === btnArrow && steps.find((s) => s.id === a.toStep).stepType === 'end'));
   check('attribution.userId ist die Flow-Benutzer-GUID', script.configuration.attribution.userId === 'dd72d790-0000-4000-8000-000000000002');

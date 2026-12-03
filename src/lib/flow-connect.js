@@ -173,7 +173,10 @@ export function createFlowClient({ getToken, fetchImpl = (...a) => fetch(...a), 
         };
         const cfg = [...swap('start', lone), ...swap('end', ends[0])];
         const del = arrowsNow.map((x) => ({ type: 'arrow-deleted', id: x.id, arrowId: x.id }));
-        flow = { ...flow, data: [...del, ...cfg, ...flow.data] };
+        // Vorbelegten Platzhalter („Dummy-Schritt“) entfernen: Flow löscht Elemente per step-deleted (Designer-Code, live 2026-12-03)
+        const gone = new Set((current.data || []).filter((e) => e.type === 'step-deleted').map((e) => e.stepId));
+        const dropPh = [...placeholders].filter((id) => !gone.has(id)).map((id) => ({ type: 'step-deleted', stepId: id }));
+        flow = { ...flow, data: [...del, ...dropPh, ...cfg, ...flow.data] };
       }
       const payload = {
         assets: flow.assets || [],
