@@ -31,7 +31,7 @@ try {
     console.log('\n# Unit (Chromium)');
     const page = await browser.newPage();
     page.on('pageerror', (e) => report('Seitenfehler', false, e.message));
-    const files = ['lib.test.js', 'design.test.js', ...(samplesDir ? ['sample.test.js'] : [])];
+    const files = ['lib.test.js', 'design.test.js', 'flow.test.js', ...(samplesDir ? ['sample.test.js'] : [])];
     await page.goto(`${url}/tests/unit.html?files=${files.join(',')}`);
     await page.waitForFunction(() => window.__results, null, { timeout: 60000 });
     for (const r of await page.evaluate(() => window.__results)) report(r.name, r.ok, r.error);

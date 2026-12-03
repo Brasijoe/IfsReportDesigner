@@ -59,3 +59,46 @@ if (files) {
     window.__designStats = { ...stats, bytes: JSON.stringify(design).length };
   });
 }
+
+if (files) {
+  const { shapeFromModel, xmlToJson } = await import('/src/lib/data-json.js');
+  const { importRdl } = await import('/src/lib/rdl-import.js');
+  const { exportConnect } = await import('/src/lib/html-export.js');
+  const { buildTemplate } = await import('/src/lib/flow-template.js');
+  const { runTemplate } = await import('/src/lib/flow-template-run.js');
+  const { generateSample } = await import('/src/lib/xsd-sample.js');
+
+  test(`Echtes Layout ${files.rdl}: Flow-Vorlage liefert denselben Text wie der Connector-Export`, async () => {
+    const [rdl, xsd, xml] = await Promise.all([get(files.rdl), get(files.xsd), get(files.xml)]);
+    const model = parseXsd(xsd);
+    const shape = shapeFromModel(model);
+    const { design } = importRdl(parseXml(rdl), { shape, layoutName: files.rdl });
+    const tpl = buildTemplate(design, shape);
+    const txt = (h) => new DOMParser().parseFromString(h, 'text/html').body.textContent.replace(/\s+/g, '');
+    for (const [what, src] of [['echtes XML', xml], ['Beispiel mit 3 Zeilen', generateSample(model, { rows: 3 })]]) {
+      const { doc } = normalizeReportXml(src, { reportId: files.reportId, namespace: model.targetNamespace });
+      const ref = exportConnect(design, xmlToJson(doc, shape), { locale: 'en-US' });
+      const got = runTemplate(tpl, doc, { locale: 'en-US' });
+      eq(txt(got), txt(ref.html), what);
+    }
+    window.__tplWarnings = tpl.warnings;
+  });
+}
+
+if (files) {
+  test(`Echtes Layout ${files.rdl}: RdReports-Modul erzeugt, Syntax grob gültig`, async () => {
+    const { shapeFromModel } = await import('/src/lib/data-json.js');
+    const { importRdl } = await import('/src/lib/rdl-import.js');
+    const { buildTemplate } = await import('/src/lib/flow-template.js');
+    const { generateReportsModule } = await import('/src/lib/flow-codegen.js');
+    const { lintFlowScript } = await import('/src/lib/flowscript-lint.js');
+    const [rdl, xsd] = await Promise.all([get(files.rdl), get(files.xsd)]);
+    const shape = shapeFromModel(parseXsd(xsd));
+    const { design } = importRdl(parseXml(rdl), { shape, layoutName: files.rdl });
+    const tpl = buildTemplate(design, shape);
+    const code = generateReportsModule([{ reportId: files.reportId, layoutName: '', name: 'x', tpl, packed: '' }]);
+    eq(lintFlowScript(code), []);
+    window.__realModuleSize = code.length;
+    window.__realModule = code;
+  });
+}

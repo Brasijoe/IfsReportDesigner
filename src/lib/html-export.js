@@ -187,8 +187,10 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  * Design + Daten → { html, css, options, warnings, lint }.
  * images: Map Bildname (klein) → data:-URL.
  */
-export function exportConnect(design, data, { locale = 'en-US', pageType = 'first', images = new Map(), title, doc = document } = {}) {
-  const r = createDesignRenderer({ locale, conditions: 'apply', inspect: false, doc });
+export function exportConnect(design, data, { locale = 'en-US', pageType = 'first', images = new Map(), title, doc = document, template = false } = {}) {
+  // template: Vorlage für den Flow-Generator (flow-template.js). Alle Elemente werden gezeigt und
+  // behalten ihre Markierungen (data-rd-id, data-rd-cell, rd-repeat, Bildkandidaten).
+  const r = createDesignRenderer({ locale, conditions: template ? 'show' : 'apply', inspect: template, doc });
   const sheet = r.render(design, data, { pageType });
   const p = design.page || {};
   const m = p.margin || {};
@@ -204,6 +206,7 @@ export function exportConnect(design, data, { locale = 'en-US', pageType = 'firs
     const h = toPt(node.style.height);
     node.textContent = '';
     for (const k of ['min-height', 'max-height', 'max-width']) node.style.removeProperty(k);
+    if (template) continue;
     if (hit) {
       const img = doc.createElement('img');
       img.setAttribute('src', images.get(hit));
@@ -213,7 +216,7 @@ export function exportConnect(design, data, { locale = 'en-US', pageType = 'firs
       node.appendChild(img);
     } else missing++;
   }
-  if (missing) warnings.push(`${missing} Bild(er) ohne Datei: im Export leer.`);
+  if (missing && !template) warnings.push(`${missing} Bild(er) ohne Datei: im Export leer.`);
 
   // Absolut positionierte Bereiche in Bänder umbauen (innerste Rahmen zuerst)
   const holders = [...sheet.querySelectorAll('.rd-container')].reverse();
@@ -258,11 +261,11 @@ export function exportConnect(design, data, { locale = 'en-US', pageType = 'firs
   }
   // Leere Klassen der Vorschau entfernen
   for (const n of sheet.querySelectorAll('[class]')) {
-    const keep = n.className.split(/\s+/).filter((c) => ['rd-text', 'rd-table', 'rd-band', 'rd-break'].includes(c));
+    const keep = n.className.split(/\s+/).filter((c) => ['rd-text', 'rd-table', 'rd-band', 'rd-break', ...(template ? ['rd-repeat', 'rd-graphic'] : [])].includes(c));
     if (keep.length) n.className = keep.join(' ');
     else n.removeAttribute('class');
   }
-  cleanAttrs(sheet);
+  if (!template) cleanAttrs(sheet);
 
   // Seite: Kopf, Fließbereich, Fuß nacheinander (Ränder kommen aus den Connector-Optionen)
   const body = doc.createElement('div');
@@ -284,6 +287,7 @@ ${body.outerHTML.replace(/<(table|\/table|tr|\/tr|div)\b/g, '\n<$1').replace(/^\
 `;
   const css = CONNECT_CSS;
   const options = connectOptions(design);
+  if (template) return { bodyNode: body, html, css, options, warnings, registry: r.registry };
   return { html, css, options, warnings, lint: lintConnect(html, css) };
 }
 

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './server.mjs';
 import { createMockFlow, fakeJwt, FLOW, ORG } from './e2e/mock-flow.mjs';
+import { createMockIfs, IFS } from './e2e/mock-ifs.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 } });
   await ctx.addInitScript({ path: path.join(HERE, 'e2e', 'chrome-mock.js') });
   await ctx.route(`${FLOW}/**`, mock.handler);
+  await ctx.route(`${IFS}/**`, createMockIfs({ fixtures: path.join(HERE, 'fixtures') }).handler);
   const errors = [];
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
@@ -71,7 +73,6 @@ try {
   const save = mock.state.writes.find((w) => w.method === 'POST' && /\/designer$/.test(w.path));
   check('Designer-POST mit If-Match', save && save.ifMatch === '"e1"');
   check('Nichts committet', mock.state.commits.length === 0 && !mock.state.writes.some((w) => /commit|validate|branches/.test(w.path)));
-  check('Kein DELETE/PATCH/PUT', !mock.state.writes.some((w) => ['DELETE', 'PATCH', 'PUT'].includes(w.method)));
 
   // Zweite App: eindeutiger Name, keine Wiederverwendung
   await page.fill('#t-name', app.name);
@@ -85,6 +86,55 @@ try {
   const frame = page.frameLocator('#t-frame');
   await frame.locator('h1').waitFor();
   check('Vorschau zeigt Testfall im iframe', (await frame.locator('h1').innerText()).includes('CSS2'));
+
+  // 3. Report veröffentlichen: Auftrag + Arbeitskopie wie nach dem Designer, IFS-Token im Cache
+  await page.evaluate(async (ifs) => {
+    const { normalizeReportXml, parseXml } = await import('/src/lib/xml-utils.js');
+    const { parseXsd } = await import('/src/lib/xsd-sample.js');
+    const { shapeFromModel } = await import('/src/lib/data-json.js');
+    const { importRdl } = await import('/src/lib/rdl-import.js');
+    const fx = (f) => fetch('/tests/fixtures/' + f).then((r) => r.text());
+    const shape = shapeFromModel(parseXsd(await fx('demo.xsd')));
+    const { design } = importRdl(parseXml(await fx('demo.rdl')), { shape });
+    await chrome.storage.session.set({ 'rd.tokens': { [ifs]: { token: 'tok-1', expiresAt: Date.now() + 3600e3 } }, 'rd.job': { baseUrl: ifs, reportId: 'DEMO_INVOICE_REP', layoutName: 'DemoInvoiceRep.rdl' } });
+    await chrome.storage.local.set({ 'rd.work.DEMO_INVOICE_REP.DemoInvoiceRep.rdl': { design, savedAt: new Date().toISOString() } });
+  }, IFS);
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('flow-pill').textContent === 'verbunden');
+  await page.waitForSelector('#card-pub:not(.is-disabled)');
+  check('Karte 3: Auftrag und Arbeitskopie erkannt', /DEMO_INVOICE_REP/.test(await page.innerText('#pub-job')) && (await page.inputValue('#pub-design')) === 'work');
+  await page.click('#pub-code');
+  await page.waitForSelector('#pub-msg .msg', { timeout: 20000 });
+  check('Code ansehen: FlowScript erzeugt, nichts geschrieben', /KB FlowScript/.test(await page.innerText('#pub-msg')) && /function render\(/.test(await page.innerText('#pub-pre')) && !mock.state.writes.some((w) => /assets|designerXml/.test(w.path)), await page.innerText('#pub-msg'));
+  await page.fill('#pub-layout', 'DemoInvoiceRep.irg');
+  await page.click('#pub-go');
+  await page.waitForFunction(() => /RdReports|Fehler|nicht/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
+  const pubMsg = await page.innerText('#pub-msg');
+  const mod = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdReports');
+  check('Modul RdReports angelegt und committet', /angelegt und committet/.test(pubMsg) && mod && mock.state.commits.some((c) => c.id === mod.id), pubMsg);
+  check('Modul-Code enthält Report und Layout, mit [rd]-Markierung', mod && /DEMO_INVOICE_REP/.test(mod.xml) && /DemoInvoiceRep\.irg/.test(mod.xml) && /\[rd role=reports v=1\]/.test(mod.description));
+  await page.click('#pub-go');
+  await page.waitForFunction(() => /aktualisiert/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
+  check('Zweites Veröffentlichen ersetzt den Eintrag (ein Modul, Report einmal)', [...mock.state.items.values()].filter((i) => i.name === 'RdReports').length === 1 && (await page.innerText('#pub-msg')).match(/DEMO_INVOICE_REP/g).length === 1);
+
+  // 4. Laufzeit-Flow
+  await page.selectOption('#rt-ifs', 'con-ifs');
+  const commitsBefore = mock.state.commits.length;
+  await page.click('#rt-go');
+  await page.waitForSelector('#rt-msg .msg', { timeout: 20000 });
+  const rtMsg = await page.innerText('#rt-msg');
+  const auto = [...mock.state.items.values()].find((i) => i.type === 'automation');
+  const gw = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdGateway');
+  check('Laufzeit-Automation angelegt und gespeichert', /angelegt und gespeichert/.test(rtMsg) && auto && auto.data.some((e) => e.type === 'step-created'), rtMsg);
+  check('RdGateway angelegt und committet, Automation nicht committet', gw && mock.state.commits.length === commitsBefore + 1 && mock.state.commits.at(-1).id === gw.id && !mock.state.commits.some((c) => c.id === auto.id));
+  const rtSteps = auto ? auto.data.filter((e) => e.type === 'step-created') : [];
+  const rtScripts = rtSteps.filter((s) => s.stepType === 'script').map((s) => s.configuration.script).join('\n');
+  check('Laufzeit: getFullXml, render, convertHtmlToPdf, uploadPdf', /getFullXml/.test(rtScripts) && /RdReports\.render/.test(rtScripts) && /convertHtmlToPdf/.test(rtScripts) && /uploadPdf/.test(rtScripts));
+  check('Laufzeit: beide Module eingebunden', auto && auto.data.filter((e) => e.type === 'module-added').length === 2);
+  await page.click('#rt-go');
+  await page.waitForFunction(() => /\(2\)/.test(document.getElementById('rt-msg').innerText), null, { timeout: 20000 });
+  check('Zweiter Laufzeit-Flow: neuer Name, RdGateway unverändert', [...mock.state.items.values()].filter((i) => i.type === 'automation').length === 2 && mock.state.commits.length === commitsBefore + 1);
+  check('Kein DELETE/PATCH/PUT außer Modul-Branch', !mock.state.writes.some((w) => ['DELETE', 'PATCH'].includes(w.method) || (w.method === 'PUT' && !/branches/.test(w.path))));
   await page.screenshot({ path: path.join(OUT, 'flow-seite.png'), fullPage: true });
   check('Keine Skriptfehler', errors.length === 0, errors.join(' | '));
   await ctx.close();

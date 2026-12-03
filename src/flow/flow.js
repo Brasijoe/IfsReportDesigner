@@ -2,6 +2,14 @@
 import { createFlowClient, designerUrl, uniqueName, rdTag, parseRdTag } from '../lib/flow-connect.js';
 import { buildTestFlow, testSheetScript, testVariants, testQuestions } from '../lib/flow-testsheet.js';
 import { withInlineCss } from '../lib/html-export.js';
+import { loadJob } from '../lib/job.js';
+import { createStore } from '../lib/store.js';
+import { createIfsClient } from '../lib/ifs-client.js';
+import { createIfsApi } from '../lib/ifs-api.js';
+import { createDesignStore } from '../lib/design-store.js';
+import { parseXsd } from '../lib/xsd-sample.js';
+import { shapeFromModel } from '../lib/data-json.js';
+import { buildReportsCode, publishReport, createRuntimeFlow } from '../lib/flow-publish.js';
 
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = 'rd.flowToken';
@@ -80,6 +88,9 @@ async function loadOrg(orgId) {
   fillSelect($('f-pkg'), packages.map((x) => ({ value: x.id, label: x.name + (parseRdTag(x.description) ? '  ★' : '') })), pkgId, '– Package wählen –');
   const fs = connectors.filter((c) => /filesystem/i.test(c.type || ''));
   fillSelect($('t-conn'), fs.map((c) => ({ value: c.id, label: c.name })), p.fileSystemConnectorId, fs.length ? null : '– kein File-System-Connector –');
+  fillSelect($('rt-fs'), fs.map((c) => ({ value: c.id, label: c.name })), p.fileSystemConnectorId, fs.length ? null : '– kein File-System-Connector –');
+  const rest = connectors.filter((c) => /rest/i.test(c.type || ''));
+  fillSelect($('rt-ifs'), rest.map((c) => ({ value: c.id, label: c.name })), p.ifsConnectorId, '– IFS-Connector wählen –');
   $('pkg-new').hidden = packages.some((x) => x.name === PACKAGE_NAME);
   updateCards();
 }
@@ -87,6 +98,8 @@ async function loadOrg(orgId) {
 function updateCards() {
   const ok = !!(state.orgId && $('f-pkg').value);
   $('card-test').classList.toggle('is-disabled', !ok);
+  $('card-pub').classList.toggle('is-disabled', !ok || !state.job);
+  $('card-rt').classList.toggle('is-disabled', !ok);
   $('card-flow').classList.toggle('is-done', ok);
 }
 
@@ -166,6 +179,95 @@ for (const v of variants) {
   $('t-variants').append(b);
 }
 
+// ---------- 3. Report veröffentlichen ----------
+const store = createStore();
+const dstore = createDesignStore();
+state.job = null;
+
+async function loadPub() {
+  const job = await loadJob().catch(() => null);
+  state.job = job && job.reportId ? job : null;
+  if (!state.job) return updateCards();
+  $('pub-job').textContent = `Report ${job.reportId}, Layout ${job.layoutName || '–'} (aus dem Side Panel).`;
+  const opts = [];
+  const work = await dstore.getWork(job.reportId, job.layoutName).catch(() => null);
+  if (work) opts.push({ value: 'work', label: `Arbeitskopie (${new Date(work.savedAt).toLocaleString('de-DE')})` });
+  for (const d of await dstore.list(job.reportId).catch(() => [])) opts.push({ value: 'named:' + d.name, label: d.name });
+  fillSelect($('pub-design'), opts, opts[0] && opts[0].value, opts.length ? null : '– kein Design gespeichert: im Designer bearbeiten –');
+  const p = await prefs();
+  $('pub-layout').value = (p.gatewayLayouts || {})[job.reportId] || '';
+  updateCards();
+}
+
+async function currentEntry() {
+  const job = state.job;
+  const sel = $('pub-design').value;
+  if (!sel) throw new Error('Kein Design gewählt. Erst im Designer ein Design bearbeiten oder speichern.');
+  const design = sel === 'work' ? ((await dstore.getWork(job.reportId, job.layoutName)) || {}).design : await dstore.load(job.reportId, sel.slice(6));
+  if (!design) throw new Error('Design nicht gefunden.');
+  if (!state.shape || state.shapeFor !== job.reportId) {
+    const api = createIfsApi(createIfsClient({ baseUrl: job.baseUrl, getToken: () => store.getToken(job.baseUrl), clearToken: () => store.clearToken(job.baseUrl) }));
+    let xsd;
+    try {
+      xsd = await api.getSchema(job.reportId);
+    } catch (e) {
+      throw new Error(`Schema (.xsd) konnte nicht aus IFS gelesen werden. Im Side Panel mit IFS verbinden. (${e.message})`);
+    }
+    state.shape = shapeFromModel(parseXsd(xsd));
+    state.shapeFor = job.reportId;
+  }
+  const layoutName = $('pub-layout').value.trim();
+  await savePrefs({ gatewayLayouts: { ...((await prefs()).gatewayLayouts || {}), [job.reportId]: layoutName } });
+  return { reportId: job.reportId, layoutName, name: sel === 'work' ? `Arbeitskopie ${job.layoutName || ''}`.trim() : sel.slice(6), design, shape: state.shape, savedAt: new Date().toISOString() };
+}
+
+$('pub-code').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('pub-msg', '', '');
+  try {
+    const built = await buildReportsCode({ entry: await currentEntry() });
+    $('pub-pre').hidden = false;
+    $('pub-pre').textContent = built.code.replace(/\/\*rd:[^*]*\*\//g, '/*rd:…*/');
+    message('pub-msg', built.warnings.length ? 'warn' : 'ok', `${Math.round(built.code.length / 1024)} KB FlowScript erzeugt.` + (built.warnings.length ? ' Hinweise: ' + built.warnings.join(' · ') : ''));
+  } catch (err) {
+    message('pub-msg', 'error', err.message);
+  }
+}));
+
+$('pub-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('pub-msg', '', '');
+  try {
+    const entry = await currentEntry();
+    const r = await publishReport({ flow, orgId: state.orgId, packageId: $('f-pkg').value, entry });
+    message('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+  } catch (err) {
+    message('pub-msg', 'error', err.message);
+  }
+}));
+
+// ---------- 4. Laufzeit-Flow ----------
+$('rt-ifs').addEventListener('change', () => savePrefs({ ifsConnectorId: $('rt-ifs').value }));
+$('rt-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('rt-msg', '', '');
+  try {
+    const ifsConnector = state.connectors.find((c) => c.id === $('rt-ifs').value);
+    const fileSystemConnector = state.connectors.find((c) => c.id === $('rt-fs').value);
+    if (!ifsConnector) throw new Error('Bitte den IFS-Connector wählen.');
+    if (!fileSystemConnector) throw new Error('Bitte einen File-System-Connector wählen.');
+    const r = await createRuntimeFlow({ flow, orgId: state.orgId, packageId: $('f-pkg').value, name: $('rt-name').value.trim(), type: $('rt-type').value, ifsConnector, fileSystemConnector, userId: state.userId });
+    const box = document.createElement('div');
+    box.append(`„${r.name}“ angelegt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${r.gatewayCreated ? ' Modul RdGateway angelegt und committet.' : ''} `);
+    const a = document.createElement('a');
+    a.href = designerUrl(state.orgId, r.id);
+    a.target = '_blank';
+    a.textContent = 'Im Flow-Designer öffnen';
+    box.append(a);
+    message('rt-msg', 'ok', box);
+  } catch (err) {
+    message('rt-msg', 'error', err.message);
+  }
+}));
+
+loadPub().catch(() => {});
 refresh().catch((err) => message('flow-msg', 'error', err.message));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes[TOKEN_KEY] && !changes[TOKEN_KEY].oldValue) refresh().catch(() => {});

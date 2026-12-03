@@ -58,6 +58,40 @@
         <iframe id="t-frame" title="Vorschau Testfall"></iframe>
       </details>
     </section>
+    <!-- 3. Report veröffentlichen -->
+    <section class="card is-disabled" id="card-pub">
+      <div class="card-head">
+        <span class="num">3</span><h2>Report in Flow veröffentlichen</h2>
+        <span class="info-tip right" tabindex="0"><span class="tip">Erzeugt aus dem Design FlowScript-Code und schreibt ihn in das Modul „RdReports“ im gewählten Package (Module dürfen committet werden). Alle veröffentlichten Designs stehen gepackt im Modul; andere Reports bleiben erhalten. Der Laufzeit-Flow ändert sich dabei nicht.</span></span>
+      </div>
+      <div id="pub-job" class="msg info">Noch kein Report gewählt. Im Side Panel Report und Layout wählen und den Designer öffnen.</div>
+      <div class="grid2">
+        <div class="field"><label for="pub-design">Design</label><select id="pub-design"></select></div>
+        <div class="field"><label for="pub-layout">Gateway-Layout <span class="info-tip" tabindex="0"><span class="tip">Name des .irg-Layouts in IFS (layoutName im Gateway-Aufruf). Leer = dieses Design gilt für alle Gateway-Layouts des Reports.</span></span></label><input id="pub-layout" type="text" placeholder="z. B. CustomerOrderConfRep.irg (leer = alle)"></div>
+      </div>
+      <div class="actions">
+        <button class="secondary" id="pub-code">Code ansehen</button>
+        <button id="pub-go">In Flow veröffentlichen</button>
+      </div>
+      <div id="pub-msg"></div>
+      <pre class="code" id="pub-pre" hidden></pre>
+    </section>
+
+    <!-- 4. Laufzeit-Flow -->
+    <section class="card is-disabled" id="card-rt">
+      <div class="card-head">
+        <span class="num">4</span><h2>Laufzeit-Flow anlegen</h2>
+        <span class="info-tip right" tabindex="0"><span class="tip">Einmal je Package: neuer Flow mit den Gateway-Parametern als Start (traceId, reportKey, dataKey, layoutName, printJobKey, language, numberFormatting). Holt das XML (Einmal-Token), baut das HTML über RdReports, rendert das PDF und lädt es zu IFS hoch. Legt bei Bedarf das Modul „RdGateway“ an. Nur speichern, du committest im Designer.</span></span>
+      </div>
+      <div class="grid2">
+        <div class="field"><label for="rt-ifs">IFS-Connector <span class="info-tip" tabindex="0"><span class="tip">REST-Connector zur IFS-Instanz, am besten mit dem Service-User des Gateways (IFS_reporting_external / IFSFNDTPIINT) und der Projection ReportGatewayHandler.</span></span></label><select id="rt-ifs"></select></div>
+        <div class="field"><label for="rt-fs">File-System-Connector</label><select id="rt-fs"></select></div>
+        <div class="field"><label for="rt-type">Art</label><select id="rt-type"><option value="automation">Automation (Webhook für IFS)</option><option value="component">Flow (Component, zum Einbinden)</option></select></div>
+        <div class="field"><label for="rt-name">Name</label><input id="rt-name" type="text" value="RD Report-Gateway"></div>
+      </div>
+      <div class="actions"><button id="rt-go">Laufzeit-Flow anlegen</button></div>
+      <div id="rt-msg"></div>
+    </section>
   </main>
   <script type="module" src="flow.js"></script>
 </body>

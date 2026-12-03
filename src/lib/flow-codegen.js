@@ -1,0 +1,486 @@
+// FlowScript-Erzeugung für Novacura Flow:
+//   - Modul "RdReports": je Report eine Funktion, die aus dem IFS-Report-XML das HTML für
+//     FileSystem.convertHtmlToPdf baut (aus der Vorlage von flow-template.js), plus render().
+//     Die Designs liegen als gepackter Kommentar im Modul ("Designs in Flow abgelegt").
+//   - Modul "RdGateway": GetFullXml (Einmal-Token!) und PDF-Upload über ReportGatewayHandler.
+//   - Laufzeit-Flow: Gateway-Aufruf → XML → HTML → PDF → Upload.
+// Regeln für den Code (FlowScript ist nicht JavaScript):
+//   - Texte immer als Verbatim-String @"…" ("" für "), damit { } nicht interpoliert wird.
+//   - Keine Template-Literale; Verkettung mit &.
+//   - Hilfsfunktionen mit Präfix rd, keine Namen eingebauter Funktionen.
+import { createFlowBuilder } from './flow-elements.js';
+
+export const MODULE_REPORTS = 'RdReports';
+export const MODULE_GATEWAY = 'RdGateway';
+export const GENERATOR_VERSION = 1;
+
+const vs = (s) => '@"' + String(s).replace(/"/g, '""') + '"';
+const ident = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
+
+// ---------- Formate ----------
+const BASE = '#BASEONLOCALE#';
+export function numberPattern(f = {}) {
+  const n = (v, d) => (v === undefined || v === null || v === '' || isNaN(Number(v)) ? d : Number(v));
+  const minInt = Math.max(1, n(f.minInt, 1));
+  const grp = n(f.groupSize, 3) > 0;
+  const mn = Math.max(0, n(f.minFrac, 0));
+  const mxRaw = n(f.maxFrac, -1);
+  const mx = mxRaw >= 0 ? Math.max(mxRaw, mn) : Math.max(10, mn);
+  const int = (grp ? '#,##' : '') + '0'.repeat(minInt);
+  const p = int + (mx > 0 ? '.' + '0'.repeat(mn) + '#'.repeat(mx - mn) : '');
+  const neg = f.negNumFormat || '';
+  if (neg.startsWith('(')) return `${p};(${p})`;
+  if (/1\.1 -$/.test(neg)) return `${p};${p} -`;
+  if (/1\.1-$/.test(neg)) return `${p};${p}-`;
+  if (neg.startsWith('- ')) return `${p};- ${p}`;
+  return p;
+}
+const DATE = { short: 'd', medium: 'd', long: 'D', full: 'D' };
+const TIME = { short: 't', medium: 'T', long: 'T', full: 'T' };
+
+// ---------- Ausdrücke ----------
+function E(x) {
+  switch (x.k) {
+    case 'str': return vs(x.v);
+    case 'num': return String(x.v);
+    case 'bool': return x.v ? 'true' : 'false';
+    case 'sec': return x.name === 'none' ? 'take(c.data, 0)' : `c.${x.name}`;
+    case 'item': return x.v.startsWith('f') ? `[${x.v}]` : x.v;
+    case 'kids': return `rdKids(${E(x.base)}, "${ident(x.name)}")`;
+    case 'idx': return `take(skip(${E(x.base)}, ${x.i}), 1)`;
+    case 'filter': return `${E(x.base)}.filter(${x.v} => ${E(x.pred)})`;
+    case 'var': return `rdVar(c.vars, ${vs(x.name)})`;
+    case 'totext':
+      if (x.e.type === 'n') return `rdText(${E(x.e)})`;
+      if (x.e.type === 'num') return `str(${E(x.e)})`;
+      return `(case when ${E(x.e)} then "true" else "false" end)`;
+    case 'tobool':
+      if (x.e.type === 'n') return `(count(${E(x.e)}) > 0)`;
+      if (x.e.type === 'num') return `(${E(x.e)} != 0)`;
+      return `(len(${E(x.e)}) > 0)`;
+    case 'tonum':
+      if (x.e.type === 'n') return `rdN(rdText(${E(x.e)}))`;
+      if (x.e.type === 't') return `rdN(${E(x.e)})`;
+      return `(case when ${E(x.e)} then 1 else 0 end)`;
+    case 'tonumn':
+      if (x.e.type === 'n') return `rdNN(rdText(${E(x.e)}))`;
+      if (x.e.type === 't') return `rdNN(${E(x.e)})`;
+      return `(case when ${E(x.e)} then 1 else 0 end)`;
+    case 'not': return `(not ${E(x.e)})`;
+    case 'neg': return `(0 - ${E(x.e)})`;
+    case 'and': return `(${E(x.l)} and ${E(x.r)})`;
+    case 'or': return `(${E(x.l)} or ${E(x.r)})`;
+    case 'arith':
+      if (x.op === '/') return `rdDiv(${E(x.l)}, ${E(x.r)})`;
+      if (x.op === '%') return `rdMod(${E(x.l)}, ${E(x.r)})`;
+      return `(${E(x.l)} ${x.op} ${E(x.r)})`;
+    case 'ncmp': return `rdCmp(${E(x.l)}, ${E(x.r)}, "${x.op}")`;
+    case 'anycmp': return `${x.op === '==' ? 'rdAnyEq' : 'rdAnyNe'}(${E(x.ns)}, ${E(x.v)})`;
+    case 'tcmp': return `(${E(x.l)} ${x.op === '==' ? '=' : '!='} ${E(x.r)})`;
+    case 'if': return `(case when ${E(x.c)} then ${E(x.a)} else ${E(x.b)} end)`;
+    case 'fn': return `${x.name}(${E(x.args[0])})`;
+    case 'count': return `count(${E(x.e)})`;
+    case 'sum': return `rdSum(${E(x.e)})`;
+    case 'concat': return x.args.length ? `(${x.args.map(E).join(' & ')})` : '""';
+    case 'substr': return `rdSub(${E(x.s)}, ${E(x.start)}, ${x.n ? E(x.n) : '-1'})`;
+    case 'contains': return `(inStr(${E(x.s)}, ${E(x.t)}) >= 0)`;
+    case 'starts': return `rdStarts(${E(x.s)}, ${E(x.t)})`;
+    case 'itemfn': return `rdItem(${E(x.s)}, ${E(x.i)})`;
+    case 'join': return `rdJoin(${E(x.sep)}, flatten([${x.parts.map((p) => (p.type === 'n' ? `rdVals(${E(p)})` : `[${E(p)}]`)).join(', ')}]))`;
+    case 'coalesce': return `rdCoalesce([${x.args.map(E).join(', ')}])`;
+    case 'empty':
+      if (x.e.type === 'n') return `rdEmptyN(${E(x.e)})`;
+      if (x.e.type === 't') return `(trim(${E(x.e)}) = "")`;
+      if (x.e.type === 'num') return `(${E(x.e)} = 0)`;
+      return `(not ${E(x.e)})`;
+    case 'page': return 'c.page';
+    case 'pages': return 'c.pages';
+    default: throw new Error('FlowScript: unbekannter Knoten ' + x.k);
+  }
+}
+
+function V(n) {
+  const e = E(n.e);
+  const f = n.fmt;
+  let v = e;
+  if (f && f.type === 'number') {
+    const g = f.groupSymbol && f.groupSymbol !== BASE ? f.groupSymbol : '';
+    const d = f.decimalSymbol && f.decimalSymbol !== BASE ? f.decimalSymbol : '';
+    v = `rdFmtNum(${e}, "${numberPattern(f)}", c.locale, ${vs(g)}, ${vs(d)})`;
+  } else if (f && f.type === 'datetime') {
+    v = `rdFmtDate(${e}, "${DATE[f.dateFormat] || ''}", "${TIME[f.timeFormat] || ''}", c.locale)`;
+  }
+  return `rdEsc(${v})`;
+}
+
+/** Vorlagen-Liste → FlowScript-Ausdruck (Text). */
+function T(list, ind) {
+  if (!list.length) return '""';
+  const nl = '\r\n' + ind;
+  return list.map((n) => {
+    if (n.t === 'lit') return vs(n.s);
+    if (n.t === 'val') return V(n);
+    if (n.t === 'if') return `(case when ${E(n.c)} then${nl}    ${T(n.body, ind + '    ')}${nl}else "" end)`;
+    if (n.t === 'each') return `join(${E(n.src)}.map(e${n.v} => [e${n.v}]).map(${n.v} =>${nl}    ${T(n.body, ind + '    ')}), "")`;
+    if (n.t === 'last') return `join([rdLast(${E(n.src)})].map(${n.v} =>${nl}    ${T(n.body, ind + '    ')}), "")`;
+    if (n.t === 'img') {
+      const names = [...n.cands.map(E), ...(n.file ? [vs(n.file)] : [])];
+      const px = (pt) => (pt ? String(Math.round(pt / 0.75)) : '0');
+      return `rdImg(c.images, [${names.join(', ') || '""'}], "${px(n.wPt)}", "${px(n.hPt)}")`;
+    }
+    throw new Error('FlowScript: unbekannter Vorlagen-Teil ' + n.t);
+  }).join(` &${nl}`);
+}
+
+// ---------- Hilfsfunktionen im Modul ----------
+const HELPERS = String.raw`open XML;
+open Seq;
+
+type RdImage = { name: text, dataUrl: text };
+type RdCtx = { data: Element*, labels: Element*, info: Element*, params: Element*, vars: Element*, locale: text, images: RdImage*, page: number, pages: number };
+type RdResult = { html: text, css: text, pageSize: text, pageOrientation: text, pageWidth: number, pageHeight: number, marginTop: number, marginBottom: number, marginLeft: number, marginRight: number, warnings: text };
+
+private function rdKids(ns: Element*, n: text): Element* => flatten(ns.map(e => e.getNamedChildren(n)));
+private function rdVal(e: Element): text => isNull(e.value, "");
+private function rdText(ns: Element*): text => case when count(ns) > 0 then rdVal(first(ns)) else "" end;
+private function rdVals(ns: Element*): text* => ns.map(e => rdVal(e));
+private function rdLast(ns: Element*): Element* => skip(ns, max(count(ns) - 1, 0));
+private function rdN(s: text): number => case when isNumber(s) then val(s) else 0 end;
+private function rdNN(s: text): number? => case when isNumber(s) then val(s) else null end;
+private function rdDiv(a: number, b: number): number => case when b = 0 then 0 else a / b end;
+private function rdMod(a: number, b: number): number => case when b = 0 then 0 else a mod b end;
+
+private function rdCmp(a: number?, b: number?, op: text): boolean {
+    if a = null or b = null {
+        return false;
+    }
+    let x = isNull(a, 0);
+    let y = isNull(b, 0);
+    return case when op = "<" then x < y
+                when op = "<=" then x <= y
+                when op = ">" then x > y
+                when op = ">=" then x >= y
+                when op = "==" then x = y
+                else x != y end;
+}
+
+private function rdAnyEq(ns: Element*, v: text): boolean => ns.exists(e => rdVal(e) = v) or (count(ns) = 0 and v = "");
+private function rdAnyNe(ns: Element*, v: text): boolean => ns.exists(e => rdVal(e) != v) or (count(ns) = 0 and v != "");
+private function rdSum(ns: Element*): number => sum(ns.map(e => rdN(rdVal(e))));
+private function rdEmptyN(ns: Element*): boolean => count(ns) = 0 or trim(rdText(ns)) = "";
+private function rdStarts(s: text, t: text): boolean => len(t) <= len(s) and left(s, len(t)) = t;
+private function rdJoin(sep: text, vals: text*): text => join(vals.filter(v => trim(v) != ""), sep);
+private function rdCoalesce(vals: text*): text => isNull(firstOrNull(vals.filter(v => v != "")), "");
+
+private function rdSub(s: text, start: number, n: number): text {
+    let b = max(round(start) - 1, 0);
+    if b >= len(s) {
+        return "";
+    }
+    if n < 0 {
+        return mid(s, b, len(s) - b);
+    }
+    return mid(s, b, min(max(round(n), 0), len(s) - b));
+}
+
+private function rdItem(s: text, i: number): text {
+    let parts = split(s, ",");
+    let k = round(i);
+    if k < 0 or k >= count(parts) {
+        return "";
+    }
+    return first(skip(parts, k));
+}
+
+private function rdVar(vs: Element*, n: text): text {
+    let all = flatten(vs.map(e => e.getChildren()));
+    let hits = all.filter(v => rdText(v.getNamedChildren("NAME")) = n);
+    return rdText(rdKids(hits, "VALUE"));
+}
+
+private function rdEsc(s: text): text => s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;");
+
+private function rdFmtNum(s: text, pattern: text, locale: text, grp: text, dec: text): text {
+    if not isNumber(s) {
+        return s;
+    }
+    if grp = "" and dec = "" {
+        return formatLocale(val(s), pattern, locale);
+    }
+    let raw = formatLocale(val(s), pattern, "en-US");
+    let g = case when grp = "" then "," else grp end;
+    let d = case when dec = "" then "." else dec end;
+    return raw.replace(",", chr(1)).replace(".", d).replace(chr(1), g);
+}
+
+private function rdIsDate(s: text): boolean => len(s) >= 10 and isNumber(left(s, 4)) and mid(s, 4, 1) = "-" and mid(s, 7, 1) = "-";
+
+private function rdFmtDate(s: text, dp: text, tp: text, locale: text): text {
+    if not rdIsDate(s) {
+        return s;
+    }
+    let d = date(s);
+    let a = case when dp = "" then "" else formatLocale(d, dp, locale) end;
+    let b = case when tp = "" then "" else formatLocale(d, tp, locale) end;
+    return trim(a & " " & b);
+}
+
+private function rdImg(images: RdImage*, names: text*, w: text, h: text): text {
+    let wanted = names.map(n => lower(trim(n))).filter(n => n != "");
+    let hits = images.filter(i => lower(i.name) in wanted);
+    if count(hits) = 0 {
+        return "";
+    }
+    let im = first(hits);
+    return "<img src=" & '"' & rdEsc(im.dataUrl) & '"' & " alt=" & '""' &
+        (case when w = "0" then "" else " width=" & '"' & w & '"' end) &
+        (case when h = "0" then "" else " height=" & '"' & h & '"' end) & ">";
+}
+
+private function rdSec(root: Element, n: text): Element* => root.getNamedChildren(n);
+
+private function rdContext(xmlText: text, reportId: text, locale: text, images: RdImage*): RdCtx {
+    let root = parse(xmlText).root;
+    if right(root.name.localName, 8) != "_REQUEST" {
+        return { data: [root], labels: rdSec(root, "#"), info: rdSec(root, "#"), params: rdSec(root, "#"), vars: rdSec(root, "#"), locale: locale, images: images, page: 1, pages: 1 };
+    }
+    return {
+        data: rdSec(root, reportId),
+        labels: rdSec(root, reportId & "_TRANSLATIONS"),
+        info: rdSec(root, "PROCESSING_INFO"),
+        params: rdSec(root, reportId & "_DATA_ASSEMBLY_PARAMETERS"),
+        vars: rdSec(root, reportId & "_ARCHIVE_VARIABLES"),
+        locale: locale, images: images, page: 1, pages: 1
+    };
+}
+
+private function rdMissing(reportKey: text, layoutName: text) {
+    let msg = "IFS Report Designer: Im Modul RdReports gibt es kein Design fuer Report " & reportKey & " / Layout " & layoutName & ". Design in der Extension veroeffentlichen.";
+    error msg;
+}
+`;
+
+/** FlowScript-Code für einen Report (Funktion rd<N>). */
+function reportFunctions(entry, n) {
+  const { tpl } = entry;
+  const fn = `rd${n}`;
+  // Oberste Ebene in Teile zerlegen, damit kein Ausdruck riesig wird
+  const parts = [];
+  for (let i = 0; i < tpl.body.length; i += 25) parts.push(tpl.body.slice(i, i + 25));
+  const out = [];
+  parts.forEach((p, i) => {
+    out.push(`private function ${fn}_${i + 1}(c: RdCtx): text =>\r\n    ${T(p, '    ')};\r\n`);
+  });
+  const o = tpl.options;
+  const l = o.layout;
+  const m = o.margin;
+  out.push(`private function ${fn}(c: RdCtx): RdResult {
+    let body = ${parts.length ? parts.map((_, i) => `${fn}_${i + 1}(c)`).join(' & ') : '""'};
+    return {
+        html: ${vs(tpl.head)} & body & ${vs(tpl.tail)},
+        css: ${vs(tpl.css)},
+        pageSize: "${l.pageSize}", pageOrientation: "${l.pageOrientation}", pageWidth: ${l.pageWidth || 0}, pageHeight: ${l.pageHeight || 0},
+        marginTop: ${m.marginTop}, marginBottom: ${m.marginBottom}, marginLeft: ${m.marginLeft}, marginRight: ${m.marginRight},
+        warnings: ${vs((tpl.warnings || []).join(' | '))}
+    };
+}
+`);
+  return out.join('\r\n');
+}
+
+/**
+ * Modul RdReports. entries: [{ reportId, layoutName (Gateway-Layout, '' = alle), name, tpl, packed }]
+ * packed: gepacktes Design (für späteres Neu-Erzeugen), steht als Kommentar im Modul.
+ */
+export function generateReportsModule(entries, { generatedAt = new Date().toISOString() } = {}) {
+  const head = [
+    '/*',
+    `IFS Report Designer – erzeugter Code (Generator v${GENERATOR_VERSION}, ${generatedAt}).`,
+    'Nicht von Hand ändern: Die Extension erzeugt dieses Modul aus den Designs neu.',
+    'Aufruf: RdReports.render(reportKey, layoutName, xmlText, locale, images) -> RdResult',
+    ...entries.map((e) => `rd-design ${e.reportId} ${e.layoutName || '*'} ${e.name || ''}`.trim()),
+    '*/',
+    ...entries.map((e) => `/*rd:${e.packed || ''}*/`),
+    ''
+  ].join('\r\n');
+  const fns = entries.map((e, i) => reportFunctions(e, i + 1)).join('\r\n');
+  const dispatch = [
+    'function render(reportKey: text, layoutName: text, xmlText: text, locale: text, images: RdImage*) {',
+    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return rd${i + 1}(rdContext(xmlText, "${ident(e.reportId)}", locale, images));\r\n    }`),
+    '    return rdMissing(reportKey, layoutName);',
+    '}',
+    '',
+    '/** Welche Reports dieses Modul kennt (zur Kontrolle). */',
+    `function reports(): text* => [${entries.map((e) => vs(`${e.reportId}${e.layoutName ? ' / ' + e.layoutName : ''}`)).join(', ')}];`,
+    ''
+  ].join('\r\n');
+  return head + '\r\n' + HELPERS + '\r\n' + fns + '\r\n' + dispatch;
+}
+
+/** Gepackte Designs aus einem bestehenden Modul lesen. */
+export function packedDesignsOf(source) {
+  return [...String(source || '').matchAll(/\/\*rd:([A-Za-z0-9+/=_-]*)\*\//g)].map((m) => m[1]).filter(Boolean);
+}
+
+// ---------- Packen (gzip + base64) ----------
+export async function pack(obj) {
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  const cs = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  const buf = new Uint8Array(await new Response(cs).arrayBuffer());
+  let s = '';
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export async function unpack(b64) {
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const ds = new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return JSON.parse(await new Response(ds).text());
+}
+
+// ---------- Gateway-Modul ----------
+// Die Anfrage-Funktionen sind wörtlich aus Novacuras Code-Gen-Modul ReportGatewayHandler übernommen
+// (live in Flow genutzt). Basis-URL und Anmeldung kommen vom IFS-Connector des Script-Steps.
+export function generateGatewayModule() {
+  return String.raw`/*
+IFS Report Designer – Gateway-Aufrufe (ReportGatewayHandler, /int/-Projection).
+Basis-URL und Anmeldung kommen vom IFS-Connector des Script-Steps (Service-User mit ReportGatewayHandler).
+getFullXml: Der Token (traceId) gilt nur EINMAL – nie wiederholen; bei Fehler Druck in IFS neu auslösen.
+*/
+open Seq;
+
+let basePath = 'int/ifsapplications/projection/v1';
+
+type Header = {
+    Name: text,
+    Value: text,
+};
+
+type IFSErrorMessage = {
+    code: text?,
+    message: text?,
+};
+
+type IFSError = {
+    error: { code: text?, message: text?, details: IFSErrorMessage* = [] },
+};
+
+private function HandleHeaders(headers: Header* = []): {} {
+    let localHeaders = headers;
+    if (not headers.exists(h => h.Name == "Content-Type")):
+        localHeaders = localHeaders & [new Header { Name: "Content-Type", Value: "application/json" }];
+    return Record.fromMembers(localHeaders.map(h => Record.getMembers(h)).map(x => { label:str(x.value[0]), value: x.value[1] }))
+}
+
+private function HandleFailedRequest(response: text) {
+    let errorResponse = JSON.deserialize<IFSError>(response)
+    let errorMsg = ` + '`{errorResponse.error.message} {errorResponse.error.details.map(e => e.message).join(",")}`' + String.raw`
+    error errorMsg;
+}
+
+private function HandleHTTPResponse(response: { statusCode: number, reasonPhrase: text, headers: { name: text, values: text* }*, contents: text}): text =>
+     case when response.statusCode == 200 then response.contents
+          when response.statusCode == 201 then response.contents
+          when response.statusCode == 202 then response.statusCode
+          when response.statusCode == 204 then response.statusCode
+          else HandleFailedRequest(response.contents) end;
+
+private function addBasePath(url): text {
+    if url.left(1) = '/':
+        return ` + '`{basePath}{url}`' + String.raw`;
+    else:
+        return ` + '`{basePath}/{url}`' + String.raw`;
+}
+
+private function request(url: text, headers: Header*, modifyOptions: HTTP.RequestOptions -> HTTP.RequestOptions) =>
+    HTTP.request(finalUrl, modifyOptions(options with {continueOnError: true})) given {
+        finalUrl = case when baseUrl is text then baseUrl & addBasePath(url)
+                             else addBasePath(url)
+                             end,
+        baseUrl = ContextParams.get("BaseURL"),
+        options = case when oidcParams is HTTP.OpenIDConnectParameters then baseOptions with { authParameters: oidcParams } else baseOptions end,
+        baseOptions = {headers: HandleHeaders(headers)},
+        oidcParams = ContextParams.get("OIDC")
+    }
+
+private function GetResponse(url: text, headers: Header* = []) =>
+    HandleHTTPResponse(response as r with {contents: response.asText()}) given {
+        response = request(url, headers, identity)
+    }
+
+private function PostResponse(url: text, body: text, headers: Header* = []): text =>
+    HandleHTTPResponse(response as r with {contents: response.asText()}) given {
+        response = request(url, headers, o => o with { method: "POST", body: body })
+    }
+
+type RdLob = {
+    "@odata.etag": text,
+    LobId: text,
+};
+
+/** Report-XML zum Druckauftrag holen. Token = traceId aus dem Gateway-Aufruf, nur EINMAL gültig. */
+function getFullXml(printJobKey: number, traceId: text): text {
+    let objkey = JSON.deserialize<{value: text?}>(PostResponse("/ReportGatewayHandler.svc/GetFullXml", JSON.serialize({ PrintJobId: printJobKey, Token: traceId }))).value;
+    if objkey = null {
+        error "GetFullXml lieferte keinen Schluessel. Der Token gilt nur einmal: Druck in IFS neu ausloesen.";
+    }
+    return str(GetResponse("/ReportGatewayHandler.svc/Reference_XmlVirtual(Objkey='" & str(objkey) & "')/FileData"));
+}
+
+/** PDF an IFS zurückgeben: Temp-LOB anlegen, Binärdaten hochladen, Upload auslösen. */
+function uploadPdf(printJobKey: number, traceId: text, dataKey: number, fileName: text, pdf: binary) {
+    let lob = JSON.deserialize<RdLob>(PostResponse("/ReportGatewayHandler.svc/FndTempLobs", JSON.serialize({ CreatedByModule: "ReportGatewayHandler" })));
+    let headers = [
+        new Header { Name: "If-Match", Value: lob."@odata.etag" },
+        new Header { Name: "Content-Type", Value: "application/octet-stream" },
+        new Header { Name: "X-IFS-Content-Disposition", Value: "filename=" & base64Encode(encodeText(fileName, "utf-8")) }
+    ];
+    let put = request("/ReportGatewayHandler.svc/FndTempLobs(LobId='" & lob.LobId & "')/BlobData", headers, o => o with { method: "PUT", body: pdf });
+    if put.statusCode >= 300 {
+        error "PDF-Upload (BlobData) fehlgeschlagen: " & str(put.statusCode) & " " & put.asText();
+    }
+    return PostResponse("/ReportGatewayHandler.svc/Upload", JSON.serialize({ PrintJobId: printJobKey, CorrelationId: traceId, ResultKey: dataKey, PdfTempLobId: lob.LobId }));
+}
+`;
+}
+
+// ---------- Laufzeit-Flow ----------
+export const GATEWAY_PARAMS = '{\r\n    traceId: text,\r\n    reportKey: text,\r\n    dataKey: number,\r\n    layoutName: text,\r\n    printJobKey: number,\r\n    language: text,\r\n    numberFormatting: text\r\n}';
+
+/**
+ * Designer-Daten des Laufzeit-Flows. modules: { reports: {id, headVersionId}, gateway: {id, headVersionId} }
+ */
+export function buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, modules, deterministic = false }) {
+  if (!ifsConnector) throw new Error('Kein IFS-Connector gewählt.');
+  if (!fileSystemConnector) throw new Error('Kein File-System-Connector gewählt.');
+  const f = createFlowBuilder({ userId, deterministic });
+  f.module(MODULE_REPORTS, modules.reports.id, modules.reports.headVersionId);
+  f.module(MODULE_GATEWAY, modules.gateway.id, modules.gateway.headVersionId);
+  const start = f.start({ params: GATEWAY_PARAMS });
+  const xml = f.script('Report-XML holen', 'reportXml', [
+    '// Einmal-Token: nicht wiederholen. Bei Fehler den Druck in IFS neu auslösen.',
+    'return RdGateway.getFullXml(printJobKey, traceId);'
+  ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Report-XML wird geholt …', after: start });
+  const html = f.script('HTML bauen', 'report', [
+    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). Bilder folgen später.',
+    'let locale = isNullOrEmpty(numberFormatting, language);',
+    'return RdReports.render(reportKey, layoutName, reportXml, locale, []);'
+  ].join('\r\n'), { after: xml });
+  const pdf = f.script('PDF rendern', 'pdf', [
+    'open FileSystem;',
+    '',
+    'let fileName = reportKey & "_" & str(dataKey) & ".pdf";',
+    'let margin = { marginTop: report.marginTop, marginBottom: report.marginBottom, marginLeft: report.marginLeft, marginRight: report.marginRight };',
+    'if report.pageSize = "Manual" {',
+    '    return FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: report.pageOrientation }, margin: margin });',
+    '}',
+    'return FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: report.pageSize, pageOrientation: report.pageOrientation }, margin: margin });'
+  ].join('\r\n'), { connector: fileSystemConnector, loadingMessage: 'PDF wird gerendert …', after: html });
+  const up = f.script('PDF an IFS zurückgeben', 'upload', 'return RdGateway.uploadPdf(printJobKey, traceId, dataKey, pdf.filename, pdf.data);', { connector: ifsConnector, loadingMessage: 'PDF wird hochgeladen …', after: pdf });
+  f.end({ after: up });
+  f.annotation([
+    'IFS Report Designer – Laufzeit-Flow (External Reports Gateway)',
+    'Start-Parameter = Gateway-Aufruf von IFS. Ablauf: XML holen (Einmal-Token) → HTML aus Modul RdReports → PDF (File System) → Upload an IFS.',
+    'Designs ändern nur das Modul RdReports, dieser Flow bleibt gleich.'
+  ].join('\n'), { x: 0, y: 180 }, { width: 900, height: 120 });
+  return f.toDesigner();
+}
