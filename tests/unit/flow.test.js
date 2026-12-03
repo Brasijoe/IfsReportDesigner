@@ -131,3 +131,11 @@ test('Seitenumbruch durch Flow: Seiten je Liste, Kopf/Fuß, Seitenzahlen (Demo)'
   ok(/rdPageCount\(count\(all\), 8, 12/.test(code) && /function images\(/.test(code), 'Seitenfunktionen im Code');
   eq(imageNames(tpl, doc).every((n) => typeof n === 'string'), true);
 });
+
+test('Connector-Lint: live geprüfte Grenzen (float, text-transform, Rahmenstile, page-break, ✓)', async () => {
+  const { lintConnect } = await import('/src/lib/html-export.js');
+  const found = lintConnect('<div style="float: right; border-top: 1pt dashed #000000">✓</div>', 'p { page-break-after: always; text-transform: uppercase; }').join(' | ');
+  for (const w of ['float', 'text-transform', 'Rahmen gestrichelt', 'page-break-before/after', 'Zeichen']) ok(found.includes(w), w);
+  ok(!/(^| )transform \(/.test(found), 'text-transform zählt nicht als transform');
+  eq(lintConnect('<td style="border-top: 1pt solid #000000">ok</td>', 'td { text-align: right; }'), []);
+});

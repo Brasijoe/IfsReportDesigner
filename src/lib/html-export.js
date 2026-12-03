@@ -26,23 +26,24 @@ export const CONNECT_CSS = [
   'table.rd-band { table-layout: fixed; }',
   'tr { page-break-inside: avoid; }',
   'div.rd-text { white-space: pre-line; }',
-  'div.rd-break { page-break-after: always; }',
   'img { border: 0; }'
 ].join('\n');
 
-// CSS-2-Eigenschaften, die im Export bleiben dürfen
+// CSS-2-Eigenschaften, die im Export bleiben dürfen (live geprüft 2026-12-03: text-transform,
+// letter-spacing, float, position und gestrichelte/gepunktete/doppelte Rahmen wirken im Connector nicht)
 const ALLOWED = new Set([
   'font-family', 'font-size', 'font-weight', 'font-style', 'color', 'background-color', 'text-align', 'vertical-align',
-  'white-space', 'text-decoration', 'text-transform', 'width', 'height', 'margin-left', 'margin-top', 'margin-right', 'margin-bottom',
+  'white-space', 'text-decoration', 'width', 'height', 'margin-left', 'margin-top', 'margin-right', 'margin-bottom',
   'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
   'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'overflow', 'line-height', 'table-layout'
 ]);
 const LENGTH_PROPS = new Set(['font-size', 'width', 'height', 'margin-left', 'margin-top', 'margin-right', 'margin-bottom', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left']);
 
 /** Inline-Style auf CSS 2 reduzieren; Längen in pt. */
-function sanitizeStyle(node, extra = {}) {
+function sanitizeStyle(node, extra = {}, stats = null) {
   const out = [];
   const st = node.style;
+  if (stats && /uppercase|lowercase|capitalize/.test(st.getPropertyValue('text-transform'))) stats.transform++;
   for (let i = 0; i < st.length; i++) {
     const k = st[i];
     const borderPart = /^border-(top|right|bottom|left)-(width|style|color)$/.exec(k);
@@ -50,6 +51,13 @@ function sanitizeStyle(node, extra = {}) {
     let v = st.getPropertyValue(k);
     if (/calc\(|var\(/.test(v)) continue;
     if (k === 'overflow' && v !== 'hidden') continue;
+    if (borderPart && borderPart[2] === 'style' && /dashed|dotted|double/.test(v)) {
+      v = 'solid';
+      if (stats && !stats.nodes.has(node)) {
+        stats.nodes.add(node);
+        stats.border++;
+      }
+    }
     if (LENGTH_PROPS.has(k) || (borderPart && borderPart[2] === 'width')) {
       const p = toPt(v);
       if (p === null) continue;
@@ -168,8 +176,10 @@ export function connectOptions(design) {
 export function lintConnect(html, css) {
   const rules = [
     [/display\s*:\s*(flex|grid|inline-flex)/i, 'Flexbox/Grid'], [/position\s*:\s*(absolute|relative|fixed)/i, 'position'],
-    [/calc\(/i, 'calc()'], [/var\(/i, 'var()'], [/box-sizing/i, 'box-sizing'], [/transform/i, 'transform'],
+    [/calc\(/i, 'calc()'], [/var\(/i, 'var()'], [/box-sizing/i, 'box-sizing'], [/(^|[^-])transform\s*:/i, 'transform'],
     [/opacity/i, 'opacity'], [/border-radius/i, 'border-radius'], [/letter-spacing/i, 'letter-spacing'],
+    [/float\s*:\s*(left|right)/i, 'float'], [/text-transform/i, 'text-transform'], [/border[a-z-]*\s*:[^;"]*\b(dashed|dotted|double)\b/i, 'Rahmen gestrichelt/gepunktet/doppelt'],
+    [/page-break-(before|after)/i, 'page-break-before/after (wirkt nicht, <pagebreak /> nutzen)'], [/[\u2713\u2714\u2717\u2718]/, 'Zeichen ✓/✗ (fehlt in den Schriften)'],
     [/@font-face|@page|@media/i, '@-Regeln'], [/:(nth-child|first-child|last-child|not)\(|::?(before|after)/i, 'CSS3-Selektoren'],
     [/<style/i, '<style> im HTML (CSS gehört in options.css)'], [/<script/i, 'Skript'], [/<svg/i, 'SVG'],
     [/src="(?!data:)[^"]+"/i, 'externe Bildquelle']
@@ -251,8 +261,9 @@ export function exportConnect(design, data, { locale = 'en-US', pageType = 'firs
   for (const tr of sheet.querySelectorAll('tr.rd-break')) tr.classList.remove('rd-break');
 
   // Alle Inline-Styles auf CSS 2 reduzieren; Elemente vereinfachen
+  const stats = { border: 0, transform: 0, nodes: new Set() };
   for (const n of sheet.querySelectorAll('*')) {
-    if (n.tagName === 'TD' || n.tagName === 'TABLE' || n.tagName === 'DIV' || n.tagName === 'SPAN' || n.tagName === 'TR' || n.tagName === 'IMG') sanitizeStyle(n);
+    if (n.tagName === 'TD' || n.tagName === 'TABLE' || n.tagName === 'DIV' || n.tagName === 'SPAN' || n.tagName === 'TR' || n.tagName === 'IMG') sanitizeStyle(n, {}, stats);
     if (n.classList.contains('rd-text') && n.tagName === 'SPAN') {
       const d = doc.createElement('div');
       for (const a of Array.from(n.attributes)) d.setAttribute(a.name, a.value);
@@ -260,6 +271,8 @@ export function exportConnect(design, data, { locale = 'en-US', pageType = 'firs
       n.replaceWith(d);
     }
   }
+  if (stats.border) warnings.push(`${stats.border} Element(e) mit gestricheltem/gepunktetem/doppeltem Rahmen: im PDF durchgezogen.`);
+  if (stats.transform) warnings.push(`${stats.transform}× Groß-/Kleinschreibung per Stil (text-transform): wirkt im PDF nicht, Text so schreiben wie er erscheinen soll.`);
   // Leere Klassen der Vorschau entfernen
   for (const n of sheet.querySelectorAll('[class]')) {
     const keep = n.className.split(/\s+/).filter((c) => ['rd-text', 'rd-table', 'rd-band', 'rd-break', ...(template ? ['rd-repeat', 'rd-graphic'] : [])].includes(c));
