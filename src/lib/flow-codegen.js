@@ -304,6 +304,22 @@ function imgOnly(list) {
   return out;
 }
 
+/** PDF-Aufruf je Seitenformat/Ausrichtung: Flow nimmt für layout nur feste Werte, keine Text-Variablen. */
+export const PDF_PAGE_SIZES = ['A4', 'A3', 'A5', 'B4', 'B5'];
+function pdfLayoutCases() {
+  const call = (layout) => `FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: ${layout}, margin: margin })`;
+  const branches = [];
+  for (const o of ['portrait', 'landscape']) {
+    for (const size of PDF_PAGE_SIZES) branches.push([`report.pageSize = "${size}" and report.pageOrientation = "${o}"`, call(`{ pageSize: "${size}", pageOrientation: "${o}" }`)]);
+    branches.push([`report.pageSize = "Manual" and report.pageOrientation = "${o}"`, call(`{ pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: "${o}" }`)]);
+  }
+  // verschachtelt (case … else case … end end), Standard A4 hoch
+  const out = branches.map(([c, v], i) => `${i ? '    else ' : 'return '}case when ${c} then ${v}`);
+  out.push(`    else ${call('{ pageSize: "A4", pageOrientation: "portrait" }')}`);
+  out.push('    ' + branches.map(() => 'end').join(' ') + ';');
+  return out;
+}
+
 /** FlowScript-Code für einen Report (Funktion rd<N>, Bildnamen rd<N>_img). */
 function reportFunctions(entry, n) {
   const { tpl } = entry;
@@ -505,7 +521,7 @@ type RdLob = {
 
 /** Report-XML zum Druckauftrag holen. Token = traceId aus dem Gateway-Aufruf, nur EINMAL gültig. */
 function getFullXml(printJobKey: number, traceId: text): text {
-    let objkey = JSON.deserialize<{value: text?}>(PostResponse("/ReportGatewayHandler.svc/GetFullXml", JSON.serialize({ PrintJobId: printJobKey, Token: traceId }))).value;
+    let objkey = JSON.deserialize<{value: text?}>(PostResponse("/ReportGatewayHandler.svc/GetFullXml", JSON.serialize({ PrintJobId: str(printJobKey), Token: traceId }))).value;
     if objkey = null {
         error "GetFullXml lieferte keinen Schluessel. Der Token gilt nur einmal: Druck in IFS neu ausloesen.";
     }
@@ -524,7 +540,7 @@ function uploadPdf(printJobKey: number, traceId: text, dataKey: number, fileName
     if put.statusCode >= 300 {
         error "PDF-Upload (BlobData) fehlgeschlagen: " & str(put.statusCode) & " " & put.asText();
     }
-    return PostResponse("/ReportGatewayHandler.svc/Upload", JSON.serialize({ PrintJobId: printJobKey, CorrelationId: traceId, ResultKey: dataKey, PdfTempLobId: lob.LobId }));
+    return PostResponse("/ReportGatewayHandler.svc/Upload", JSON.serialize({ PrintJobId: str(printJobKey), CorrelationId: traceId, ResultKey: str(dataKey), PdfTempLobId: lob.LobId }));
 }
 
 // ---------- Bilder (Logos) aus ReportImagesHandling ----------
@@ -590,10 +606,8 @@ export function buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, mo
     '// Ein Aufruf: Seiten sind im HTML mit <pagebreak /> getrennt (Kopf/Fuß/Seitenzahl je Seite).',
     'let fileName = reportKey & "_" & str(dataKey) & ".pdf";',
     'let margin = { marginTop: report.marginTop, marginBottom: report.marginBottom, marginLeft: report.marginLeft, marginRight: report.marginRight };',
-    'let manual = report.pageSize = "Manual";',
-    'return case when manual',
-    '    then FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: report.pageOrientation }, margin: margin })',
-    '    else FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: report.pageSize, pageOrientation: report.pageOrientation }, margin: margin }) end;'
+    '// Seitenformat muss ein fester Wert sein (FileSystem.LayoutType), daher je Format ein Zweig.',
+    ...pdfLayoutCases()
   ].join('\r\n'), { connector: fileSystemConnector, loadingMessage: 'PDF wird gerendert …', after: html });
   const up = f.script('PDF an IFS zurückgeben', 'upload', 'return RdGateway.uploadPdf(printJobKey, traceId, dataKey, pdf.filename, pdf.data);', { connector: ifsConnector, loadingMessage: 'PDF wird hochgeladen …', after: pdf });
   f.end({ after: up });

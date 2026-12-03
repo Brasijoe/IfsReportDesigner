@@ -3,7 +3,8 @@ import { createFlowClient, designerUrl, uniqueName, rdTag, parseRdTag, jwtExpire
 import { buildTestFlow, testSheetScript, testVariants, testQuestions } from '../lib/flow-testsheet.js';
 import { withInlineCss } from '../lib/html-export.js';
 import { loadJob } from '../lib/job.js';
-import { createCombobox } from '../ui/combobox.js';
+import { createCombobox, autoEnhanceSelects } from '../ui/combobox.js';
+autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 import { createStore } from '../lib/store.js';
 import { createIfsClient } from '../lib/ifs-client.js';
 import { createIfsApi } from '../lib/ifs-api.js';
@@ -327,7 +328,7 @@ $('rt-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     if (!fileSystemConnector) throw new Error('Bitte einen File-System-Connector wählen.');
     const r = await createRuntimeFlow({ flow, orgId: state.orgId, packageId: $('f-pkg').value, name: $('rt-name').value.trim(), type: $('rt-type').value, ifsConnector, fileSystemConnector, userId: state.userId });
     const box = document.createElement('div');
-    box.append(`„${r.name}“ angelegt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${r.gatewayCreated ? ' Modul RdGateway angelegt und committet.' : ''} `);
+    box.append(`„${r.name}“ angelegt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${r.gatewayCreated ? ' Modul RdGateway angelegt und committet.' : r.gatewayUpdated ? ' Modul RdGateway aktualisiert und committet.' : ''} `);
     const a = document.createElement('a');
     a.href = designerUrl(state.orgId, r.id);
     a.target = '_blank';

@@ -72,7 +72,8 @@ export function createCombobox(host, { placeholder = 'Suchen …', search, items
   }
 
   async function refresh() {
-    const q = input.value;
+    // Steht noch die gewählte Bezeichnung im Feld, alle Einträge zeigen (erst Tippen filtert)
+    const q = selected && input.value === selected.label ? '' : input.value;
     if (!search) {
       current = filterLocal(q);
       render();
@@ -128,6 +129,62 @@ export function createCombobox(host, { placeholder = 'Suchen …', search, items
     get value() { return selected; },
     focus() { input.focus(); }
   };
+}
+
+const VALUE = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+const INDEX = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+
+/**
+ * Macht aus einem <select> eine Auswahl mit Sofort-Filter. Das <select> bleibt (unsichtbar) die Quelle:
+ * Code liest/setzt weiter .value, Optionen dürfen sich ändern, Auswahl löst 'change' am <select> aus.
+ */
+export function enhanceSelect(sel) {
+  if (!sel || sel.dataset.rdCombo || sel.multiple || sel.dataset.noCombo !== undefined || (sel.hidden && !sel.closest('[data-combo]'))) return null;
+  sel.dataset.rdCombo = '1';
+  const host = document.createElement('span');
+  host.className = 'combo-select';
+  sel.after(host);
+  sel.classList.add('rd-native');
+  sel.tabIndex = -1;
+  const itemsOf = () => Array.from(sel.options).filter((o) => !o.hidden).map((o) => ({ value: o.value, label: o.textContent.trim() || o.value, disabled: o.disabled }));
+  const combo = createCombobox(host, {
+    placeholder: 'Tippen zum Filtern …',
+    items: itemsOf().filter((i) => !i.disabled),
+    onSelect: (it) => {
+      VALUE.set.call(sel, it.value);
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  const label = sel.getAttribute('aria-label') || (sel.id && document.querySelector(`label[for="${sel.id}"]`)?.textContent.trim()) || '';
+  if (label) combo.input.setAttribute('aria-label', label);
+  const sync = () => {
+    combo.setItems(itemsOf().filter((i) => !i.disabled));
+    const o = sel.options[INDEX.get.call(sel)];
+    combo.setValue(o ? { value: o.value, label: o.textContent.trim() || o.value } : null);
+    combo.input.disabled = sel.disabled;
+    host.hidden = sel.hidden;
+  };
+  Object.defineProperty(sel, 'value', { configurable: true, get() { return VALUE.get.call(this); }, set(v) { VALUE.set.call(this, v); sync(); } });
+  Object.defineProperty(sel, 'selectedIndex', { configurable: true, get() { return INDEX.get.call(this); }, set(v) { INDEX.set.call(this, v); sync(); } });
+  sel.addEventListener('change', sync);
+  new MutationObserver(sync).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'selected'] });
+  sync();
+  return combo;
+}
+
+/** Alle <select> im Bereich (auch später eingefügte) mit Sofort-Filter versehen. */
+export function autoEnhanceSelects(root = document.body) {
+  root.querySelectorAll('select').forEach(enhanceSelect);
+  new MutationObserver((muts) => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'SELECT') enhanceSelect(n);
+        else n.querySelectorAll && n.querySelectorAll('select').forEach(enhanceSelect);
+      }
+    }
+  }).observe(root, { childList: true, subtree: true });
 }
 
 /** Info-Tipp-Element: (i) mit Erklärtext. */

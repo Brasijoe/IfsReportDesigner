@@ -3,7 +3,7 @@
 import { buildTemplate } from './flow-template.js';
 import { generateReportsModule, generateGatewayModule, buildRuntimeFlow, pack, unpack, packedDesignsOf, MODULE_REPORTS, MODULE_GATEWAY } from './flow-codegen.js';
 import { lintFlowScript } from './flowscript-lint.js';
-import { rdTag, uniqueName } from './flow-connect.js';
+import { rdTag, uniqueName, parseRdTag } from './flow-connect.js';
 
 const sameKey = (a, b) => a.reportId === b.reportId && (a.layoutName || '') === (b.layoutName || '');
 
@@ -58,17 +58,23 @@ export async function publishReport({ flow, orgId, packageId, entry, doc = docum
   return { moduleId: mod.id, headVersionId: res.headVersionId, created: !existingSource, ...built };
 }
 
-/** Modul RdGateway sicherstellen (anlegen + committen, ein bestehendes bleibt unverändert). */
+/** Modul RdGateway sicherstellen: anlegen, oder ein eigenes (markiertes) bei geändertem Code neu committen. Fremde Module bleiben unverändert. */
 export async function ensureGatewayModule({ flow, orgId, packageId }) {
   let mod = await findModule(flow, orgId, packageId, MODULE_GATEWAY);
+  const code = generateGatewayModule();
   if (mod) {
     const a = await flow.asset(orgId, packageId, mod.id);
-    return { id: mod.id, headVersionId: a.mainBranch.headVersionId, created: false };
+    const tag = parseRdTag(a.description || mod.description);
+    const norm = (s) => String(s).replace(/\r\n/g, '\n').trim();
+    if (!tag || tag.role !== 'gateway') return { id: mod.id, headVersionId: a.mainBranch.headVersionId, created: false, updated: false, foreign: true };
+    const current = await flow.moduleSource(orgId, packageId, mod.id);
+    if (norm(current) === norm(code)) return { id: mod.id, headVersionId: a.mainBranch.headVersionId, created: false, updated: false };
+    const res = await flow.commitModule(orgId, packageId, mod.id, code, 'IFS Report Designer: Gateway aktualisiert');
+    return { id: mod.id, headVersionId: res.headVersionId, created: false, updated: true };
   }
-  const code = generateGatewayModule();
   mod = await flow.createAsset(orgId, packageId, { name: MODULE_GATEWAY, type: 'module', description: `Gateway-Aufrufe (GetFullXml, Upload). ${rdTag('gateway')}` });
   const res = await flow.commitModule(orgId, packageId, mod.id, code, 'IFS Report Designer: Gateway');
-  return { id: mod.id, headVersionId: res.headVersionId, created: true };
+  return { id: mod.id, headVersionId: res.headVersionId, created: true, updated: false };
 }
 
 /** Laufzeit-Flow neu anlegen (nie überschreiben). type: automation | component */
@@ -87,5 +93,5 @@ export async function createRuntimeFlow({ flow, orgId, packageId, name, type, if
     ? await flow.createProduct(orgId, packageId, { name: finalName, type: 'automation', description })
     : await flow.createAsset(orgId, packageId, { name: finalName, type: 'component', description });
   const saved = await flow.saveNewFlow(orgId, item.id, designer);
-  return { id: item.id, name: finalName, gatewayCreated: gw.created, ...saved };
+  return { id: item.id, name: finalName, gatewayCreated: gw.created, gatewayUpdated: gw.updated, ...saved };
 }

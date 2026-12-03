@@ -59,6 +59,18 @@ try {
   const opts = await page.$$eval('#pkg-combo .combo-option', (els) => els.map((e) => e.textContent));
   await page.click('#pkg-combo .combo-option:has-text("Andere Sachen")');
   check('Package-Filter: nur Treffer, Auswahl setzt Package', opts.length === 1 && (await page.inputValue('#f-pkg')) === 'pkg-other', opts.join('|'));
+  // Jede Auswahlliste hat einen Sofort-Filter; Auswahl im Filter setzt das <select> und löst change aus
+  const plain = await page.$$eval('select:not([hidden])', (els) => els.filter((e) => !(e.nextElementSibling && e.nextElementSibling.classList.contains('combo-select'))).map((e) => e.id));
+  check('Alle Auswahllisten mit Sofort-Filter', plain.length === 0, plain.join(','));
+  const typeBox = page.locator('#rt-type + .combo-select input');
+  await typeBox.click();
+  await typeBox.fill('comp');
+  await page.waitForFunction(() => document.querySelectorAll('#rt-type + .combo-select .combo-option').length === 1, null, { timeout: 3000 }).catch(() => {});
+  const typeOpts = await page.$$eval('#rt-type + .combo-select .combo-option', (els) => els.map((e) => e.textContent));
+  await page.click('#rt-type + .combo-select .combo-option');
+  check('Sofort-Filter: filtert und setzt Wert', typeOpts.length === 1 && (await page.inputValue('#rt-type')) === 'component', typeOpts.join('|'));
+  await page.selectOption('#rt-type', 'automation');
+  check('Sofort-Filter folgt dem Wert aus dem Code', /Automation/.test(await typeBox.inputValue()));
   await page.fill('#pkg-combo input', 'report');
   await page.click('#pkg-combo .combo-option:has-text("IFS Report Designer")');
   await page.waitForFunction((id) => document.getElementById('f-pkg').value === id, pkg.id);
@@ -135,6 +147,7 @@ try {
   // 4. Laufzeit-Flow
   await page.selectOption('#rt-ifs', 'con-ifs');
   const commitsBefore = mock.state.commits.length;
+  await page.selectOption('#rt-type', 'automation');
   await page.click('#rt-go');
   await page.waitForSelector('#rt-msg .msg', { timeout: 20000 });
   const rtMsg = await page.innerText('#rt-msg');
