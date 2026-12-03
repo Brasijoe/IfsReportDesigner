@@ -3,6 +3,7 @@ import { createFlowClient, designerUrl, uniqueName, rdTag, parseRdTag, jwtExpire
 import { buildTestFlow, testSheetScript, testVariants, testQuestions } from '../lib/flow-testsheet.js';
 import { withInlineCss } from '../lib/html-export.js';
 import { loadJob } from '../lib/job.js';
+import { createCombobox } from '../ui/combobox.js';
 import { createStore } from '../lib/store.js';
 import { createIfsClient } from '../lib/ifs-client.js';
 import { createIfsApi } from '../lib/ifs-api.js';
@@ -56,6 +57,14 @@ function fillSelect(sel, items, value, empty) {
 const stamp = () => new Date().toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
 
 // ---------- 1. Verbindung ----------
+// Package-Auswahl mit Sofort-Filter; das versteckte <select id="f-pkg"> hält den Wert.
+const pkgCombo = createCombobox($('pkg-combo'), {
+  placeholder: 'Package suchen …',
+  onSelect: (it) => {
+    $('f-pkg').value = it.value;
+    $('f-pkg').dispatchEvent(new Event('change'));
+  }
+});
 // Zweiter Weg: Token direkt aus einem offenen Flow-Designer-Tab lesen (Web-Storage der Seite).
 // Kandidaten werden mit whoAmI geprüft; nur ein funktionierender Token wird gemerkt.
 async function tokenFromTabs() {
@@ -139,7 +148,10 @@ async function loadOrg(orgId) {
   state.connectors = connectors;
   const marked = packages.find((x) => parseRdTag(x.description)) || packages.find((x) => x.name === PACKAGE_NAME);
   const pkgId = [p.packageId].find((id) => id && packages.some((x) => x.id === id)) || (marked && marked.id) || '';
-  fillSelect($('f-pkg'), packages.map((x) => ({ value: x.id, label: x.name + (parseRdTag(x.description) ? '  ★' : '') })), pkgId, '– Package wählen –');
+  const pkgItems = packages.map((x) => ({ value: x.id, label: x.name + (parseRdTag(x.description) ? '  ★' : ''), sub: parseRdTag(x.description) ? 'IFS Report Designer' : '' })).sort((a, b) => a.label.localeCompare(b.label));
+  fillSelect($('f-pkg'), pkgItems, pkgId, '– Package wählen –');
+  pkgCombo.setItems(pkgItems);
+  pkgCombo.setValue(pkgItems.find((i) => i.value === $('f-pkg').value) || null);
   const fs = connectors.filter((c) => /filesystem/i.test(c.type || ''));
   fillSelect($('t-conn'), fs.map((c) => ({ value: c.id, label: c.name })), p.fileSystemConnectorId, fs.length ? null : '– kein File-System-Connector –');
   fillSelect($('rt-fs'), fs.map((c) => ({ value: c.id, label: c.name })), p.fileSystemConnectorId, fs.length ? null : '– kein File-System-Connector –');

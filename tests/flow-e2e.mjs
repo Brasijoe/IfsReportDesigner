@@ -54,6 +54,15 @@ try {
   const pkg = mock.state.packages.find((p) => p.name === 'IFS Report Designer');
   check('Package angelegt und gewählt, mit [rd]-Markierung', !!pkg && (await page.inputValue('#f-pkg')) === pkg.id && /\[rd role=package v=1\]/.test(pkg.description));
 
+  // Package-Auswahl mit Sofort-Filter
+  await page.fill('#pkg-combo input', 'ander');
+  const opts = await page.$$eval('#pkg-combo .combo-option', (els) => els.map((e) => e.textContent));
+  await page.click('#pkg-combo .combo-option:has-text("Andere Sachen")');
+  check('Package-Filter: nur Treffer, Auswahl setzt Package', opts.length === 1 && (await page.inputValue('#f-pkg')) === 'pkg-other', opts.join('|'));
+  await page.fill('#pkg-combo input', 'report');
+  await page.click('#pkg-combo .combo-option:has-text("IFS Report Designer")');
+  await page.waitForFunction((id) => document.getElementById('f-pkg').value === id, pkg.id);
+
   // Test-App anlegen
   await page.waitForSelector('#card-test:not(.is-disabled)');
   check('File-System-Connector vorausgewählt', (await page.inputValue('#t-conn')) === 'con-fs');
