@@ -146,18 +146,34 @@ export function createFlowClient({ getToken, fetchImpl = (...a) => fetch(...a), 
       if (!steps) throw new FlowError('Flow ohne Steps – es wird nichts gespeichert.');
       const current = await api.designer(orgId, itemId);
       const existing = Array.isArray(current.data) ? current.data.filter((e) => e.type === 'step-created' || e.type === 'arrow-created') : [];
-      // Flow legt neue Apps/Automationen mit einem leeren Start-Step an. Den übernehmen wir:
-      // unser Start-Step entfällt, seine Konfiguration kommt per configuration-changed, Pfeile zeigen auf ihn.
-      const lone = existing.length === 1 && existing[0].type === 'step-created' && existing[0].stepType === 'start' ? existing[0] : null;
-      if (existing.length && !lone) throw new FlowError('Das Ziel hat schon Steps. Bestehende Flows werden nie überschrieben – es wurde nichts gespeichert.');
+      // Flow legt neue Apps/Automationen mit vorbelegten Steps an. Die übernehmen wir:
+      // unsere Start/End-Steps entfallen, ihre Konfiguration kommt per configuration-changed, Pfeile zeigen auf sie.
+      // Vorbelegung erkennen: nur Start (+ optional End und ein Pfeil Start→End), sonst Abbruch.
+      const stepsNow = existing.filter((e) => e.type === 'step-created');
+      const arrowsNow = existing.filter((e) => e.type === 'arrow-created');
+      const isType = (e, t) => String(e.stepType || '').toLowerCase() === t;
+      const starts = stepsNow.filter((e) => isType(e, 'start'));
+      const ends = stepsNow.filter((e) => isType(e, 'end'));
+      // Live (26R1-Zeit, 2026-12-03): neue App = Start + placeholder-created + Pfeil Start→Platzhalter.
+      const placeholders = new Set((current.data || []).filter((e) => e.type === 'placeholder-created').map((e) => e.id));
+      const defaultArrow = (x) => starts[0] && x.fromStep === starts[0].id && (placeholders.has(x.toStep) || ends.some((e) => e.id === x.toStep));
+      const lone = starts.length === 1 && stepsNow.length === starts.length + ends.length && ends.length <= 1 && arrowsNow.length <= 1 && arrowsNow.every(defaultArrow) ? starts[0] : null;
+      if (existing.length && !lone) {
+        const what = [...stepsNow.map((e) => e.stepType || '?'), ...(arrowsNow.length ? [`${arrowsNow.length} Pfeil(e)`] : [])].join(', ');
+        throw new FlowError(`Das Ziel hat schon Steps (${what}). Bestehende Flows werden nie überschrieben – es wurde nichts gespeichert.`);
+      }
       if (lone) {
-        const ours = flow.data.find((e) => e.type === 'step-created' && e.stepType === 'start');
-        if (ours) {
+        // Unser Start (und End) werden durch die vorbelegten ersetzt; ein vorbelegter Pfeil Start→End wird gelöscht.
+        const swap = (type, keep) => {
+          const ours = flow.data.find((e) => e.type === 'step-created' && isType(e, type));
+          if (!ours || !keep) return [];
           const rest = flow.data.filter((e) => e !== ours);
-          const remapped = JSON.parse(JSON.stringify(rest).split(ours.id).join(lone.id));
-          const cfg = ours.configuration ? [{ type: 'configuration-changed', stepId: lone.id, configuration: ours.configuration }] : [];
-          flow = { ...flow, data: [...cfg, ...remapped] };
-        }
+          flow = { ...flow, data: JSON.parse(JSON.stringify(rest).split(ours.id).join(keep.id)) };
+          return ours.configuration ? [{ type: 'configuration-changed', stepId: keep.id, configuration: ours.configuration }] : [];
+        };
+        const cfg = [...swap('start', lone), ...swap('end', ends[0])];
+        const del = arrowsNow.map((x) => ({ type: 'arrow-deleted', id: x.id, arrowId: x.id }));
+        flow = { ...flow, data: [...del, ...cfg, ...flow.data] };
       }
       const payload = {
         assets: flow.assets || [],
@@ -181,7 +197,7 @@ export function createFlowClient({ getToken, fetchImpl = (...a) => fetch(...a), 
       const want = flow.data.filter((e) => e.type === 'step-created' || e.type === 'arrow-created');
       const missing = want.filter((e) => !ids.has(e.id));
       const stepsAfter = (after.data || []).filter((e) => e.type === 'step-created').length;
-      if (lone && (after.data || []).some((e) => e.type === 'step-created' && e.stepType === 'start' && e.id !== lone.id)) {
+      if (lone && (after.data || []).some((e) => e.type === 'step-created' && isType(e, 'start') && e.id !== lone.id)) {
         throw new FlowError('Gespeichert, aber es gibt jetzt zwei Start-Steps. Bitte im Designer prüfen.');
       }
       if (missing.length || stepsAfter !== steps) {

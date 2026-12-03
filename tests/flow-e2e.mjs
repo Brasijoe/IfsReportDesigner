@@ -79,7 +79,9 @@ try {
   check('Script ruft convertHtmlToPdf und mergePdfs auf', script && /FileSystem\.convertHtmlToPdf/.test(script.configuration.script) && /FileSystem\.mergePdfs/.test(script.configuration.script));
   const user = steps.find((s) => s.stepType === 'user');
   check('User-Step zeigt testPdfs als Dateiliste', user && user.configuration.controls[0].type === 'file-gallery' && user.configuration.controls[0].source.path === 'testPdfs');
-  const arrows = app.data.filter((e) => e.type === 'arrow-created');
+  const deleted = new Set(app.data.filter((e) => e.type === 'arrow-deleted').map((e) => e.id));
+  const arrows = app.data.filter((e) => e.type === 'arrow-created' && !deleted.has(e.id));
+  check('Vorbelegter Pfeil Start→Platzhalter wird gelöscht', deleted.size === 1);
   const btnArrow = user.configuration.buttons[0].arrowId;
   check('3 Pfeile, Button-Pfeil zeigt auf End', arrows.length === 3 && arrows.some((a) => a.id === btnArrow && steps.find((s) => s.id === a.toStep).stepType === 'end'));
   check('attribution.userId ist die Flow-Benutzer-GUID', script.configuration.attribution.userId === 'dd72d790-0000-4000-8000-000000000002');
@@ -166,7 +168,7 @@ try {
   const { createFlowClient } = await import('../src/lib/flow-connect.js');
   const m = createMockFlow();
   const it = m.newItem({ kind: 'products', packageId: 'p', name: 'Alt', type: 'application' });
-  it.data = [{ type: 'step-created', id: 'x', stepType: 'start' }, { type: 'step-created', id: 'y', stepType: 'end' }];
+  it.data = [{ type: 'step-created', id: 'x', stepType: 'start' }, { type: 'step-created', id: 'y', stepType: 'script' }];
   const fetchImpl = async (u, o = {}) => {
     let res;
     const route = { request: () => ({ url: () => u, method: () => o.method || 'GET', headers: () => Object.fromEntries(Object.entries(o.headers || {}).map(([k, v]) => [k.toLowerCase(), v])), postData: () => o.body }), fulfill: (r) => { res = r; } };

@@ -54,7 +54,11 @@ export function createMockFlow() {
       const b = JSON.parse(req.postData());
       const it = newItem({ kind, packageId: pkgId, name: b.name, type: b.type, description: b.description });
       // Wie live: neue Apps/Automationen haben schon einen leeren Start-Step
-      if (kind === 'products') it.data = [{ type: 'step-created', id: uuid(), stepType: 'start', location: { x: 0, y: 0 }, label: '', configuration: null }];
+      if (kind === 'products') {
+        const s0 = uuid();
+        const ph = uuid();
+        it.data = [{ type: 'step-created', id: s0, stepType: 'start', location: { x: 0, y: 0 }, label: '', configuration: null }, { type: 'placeholder-created', id: ph }, { type: 'arrow-created', id: uuid(), fromStep: s0, toStep: ph }];
+      }
       return json(route, { id: it.id, name: it.name, type: it.type, mainBranch: it.mainBranch });
     }
     if ((r = new RegExp(`^${A}/packages/([^/]+)/(products|assets)/([^/]+)$`).exec(p))) {
