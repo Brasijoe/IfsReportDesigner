@@ -5,16 +5,16 @@
 //   - Modul "RdGateway": GetFullXml (Einmal-Token!) und PDF-Upload über ReportGatewayHandler.
 //   - Laufzeit-Flow: Gateway-Aufruf → XML → HTML → PDF → Upload.
 // Regeln für den Code (FlowScript ist nicht JavaScript):
-//   - Texte immer als Verbatim-String @"…" ("" für "), damit { } nicht interpoliert wird.
+//   - Texte immer als Verbatim-String @"…" (kein Escape für ": Attribute mit ', sonst chr(34)).
 //   - Keine Template-Literale; Verkettung mit &.
 //   - Hilfsfunktionen mit Präfix rd, keine Namen eingebauter Funktionen.
-import { createFlowBuilder } from './flow-elements.js';
+import { createFlowBuilder, verbatim } from './flow-elements.js';
 
 export const MODULE_REPORTS = 'RdReports';
 export const MODULE_GATEWAY = 'RdGateway';
 export const GENERATOR_VERSION = 2;
 
-const vs = (s) => '@"' + String(s).replace(/"/g, '""') + '"';
+const vs = (s) => verbatim(s);
 const ident = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
 
 // ---------- Formate ----------
@@ -200,7 +200,7 @@ private function rdVar(vs: Element*, n: text): text {
     return rdText(rdKids(hits, "VALUE"));
 }
 
-private function rdEsc(s: text): text => s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;");
+private function rdEsc(s: text): text => s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace(chr(34), "&quot;").replace("'", "&#39;");
 
 private function rdFmtNum(s: text, pattern: text, locale: text, grp: text, dec: text): text {
     if not isNumber(s) {
@@ -249,9 +249,9 @@ private function rdImg(images: RdImage*, names: text*, w: text, h: text): text {
         return "";
     }
     let im = first(hits);
-    return "<img src=" & '"' & rdEsc(im.dataUrl) & '"' & " alt=" & '""' &
-        (case when w = "0" then "" else " width=" & '"' & w & '"' end) &
-        (case when h = "0" then "" else " height=" & '"' & h & '"' end) & ">";
+    return "<img src='" & rdEsc(im.dataUrl) & "' alt=''" &
+        (case when w = "0" then "" else " width='" & w & "'" end) &
+        (case when h = "0" then "" else " height='" & h & "'" end) & ">";
 }
 
 private function rdSec(root: Element, n: text): Element* => root.getNamedChildren(n);

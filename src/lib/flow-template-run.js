@@ -12,7 +12,7 @@ const val = (s) => Number(String(s).trim().replace(',', '.'));
 const numOr0 = (s) => (isNumber(s) ? val(s) : 0);
 const numOrNull = (s) => (isNumber(s) ? val(s) : null);
 const str = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 1e10) / 1e10));
-export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** Abschnitte des Report-XML wie im FlowScript-Code. */
 export function sectionsOf(root, reportId) {

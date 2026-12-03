@@ -20,8 +20,10 @@ export function lintFlowScript(code, { allowTemplates = false } = {}) {
       let j = i + 2;
       for (;;) {
         if (j >= code.length) { errors.push(`Zeile ${line}: Verbatim-String nicht geschlossen`); return errors; }
-        if (code[j] === '"' && code[j + 1] === '"') { j += 2; continue; }
-        if (code[j] === '"') break;
+        if (code[j] === '"') {
+          if (code[j + 1] === '"') errors.push(`Zeile ${line}: "" im Verbatim-String (FlowScript kennt kein Escape)`);
+          break;
+        }
         j++;
       }
       line += (code.slice(i, j).match(/\n/g) || []).length;

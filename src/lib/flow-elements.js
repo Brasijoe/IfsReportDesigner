@@ -100,4 +100,9 @@ export function createFlowBuilder({ userId, deterministic = false } = {}) {
 }
 
 /** FlowScript-Verbatim-String @"…" (Anführungszeichen verdoppelt, {} wird nicht interpoliert). */
-export const verbatim = (s) => '@"' + String(s).replace(/"/g, '""') + '"';
+// FlowScript kennt im Verbatim-String @"…" kein Escape für ". Darum: in HTML-Tags Attribute mit
+// einfachen Anführungszeichen schreiben, übrige " per chr(34) anhängen (live geprüft 2026-12-03).
+export const verbatim = (s) => {
+  const t = String(s).replace(/<[^<>]+>/g, (tag) => tag.replace(/(\s[\w:.-]+)="([^"']*)"/g, "$1='$2'"));
+  return t.split('"').map((p) => '@"' + p + '"').join(' & chr(34) & ');
+};
