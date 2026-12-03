@@ -92,7 +92,7 @@ test('FlowScript: Gateway-Modul, Testblatt und Laufzeit-Flow', async () => {
   const steps = flow.data.filter((e) => e.type === 'step-created');
   eq(steps.map((s) => s.stepType), ['start', 'script', 'script', 'script', 'script', 'script', 'end']);
   eq(steps.filter((s) => s.stepType === 'script').map((s) => (s.configuration.connector || {}).id || null), ['i', 'i', null, 'f', 'i']);
-  ok(/getImages/.test(steps[2].configuration.script) && /mergePdfs/.test(steps[4].configuration.script), 'Logos und Seiten');
+  ok(/getImages/.test(steps[2].configuration.script) && /report\.html/.test(steps[4].configuration.script) && !/mergePdfs/.test(steps[4].configuration.script), 'Logos und ein PDF-Aufruf');
   eq(flow.assets.map((a) => a.assetId), ['r', 'g']);
   eq(flow.data.filter((e) => e.type === 'module-added').map((e) => e.name), ['RdReports', 'RdGateway']);
   eq(flow.data.filter((e) => e.type === 'arrow-created').length, 6);
@@ -101,7 +101,7 @@ test('FlowScript: Gateway-Modul, Testblatt und Laufzeit-Flow', async () => {
 
 test('Seitenumbruch durch Flow: Seiten je Liste, Kopf/Fuß, Seitenzahlen (Demo)', async () => {
   const { shape, doc, design } = await demo();
-  const { runTemplatePages, runTemplate, pageCount, imageNames, sectionsOf } = await import('/src/lib/flow-template-run.js');
+  const { runTemplatePages, runTemplateDoc, runTemplate, pageCount, imageNames, sectionsOf } = await import('/src/lib/flow-template-run.js');
   const { generateReportsModule } = await import('/src/lib/flow-codegen.js');
   const { lintFlowScript } = await import('/src/lib/flowscript-lint.js');
   eq([pageCount(3, 5, 10, 1), pageCount(5, 5, 10, 1), pageCount(6, 5, 10, 0), pageCount(16, 5, 10, 1), pageCount(15, 5, 10, 0)], [1, 2, 2, 3, 2]);
@@ -122,8 +122,12 @@ test('Seitenumbruch durch Flow: Seiten je Liste, Kopf/Fuß, Seitenzahlen (Demo)'
   ok(pages.every((h) => /^<!DOCTYPE/.test(h) && /<\/html>\s*$/.test(h)), 'ganze Dokumente');
   ok(pages.slice(1).every((h) => lineNos(h) > 0), 'Folgeseiten haben Zeilen');
   ok(textOf(pages.join('')).length >= single.length * 0.9, 'Inhalt vollständig');
+  const one = runTemplateDoc(tpl, d2, { locale: 'en-US' });
+  eq(one.split('<pagebreak />').length, pages.length, 'ein Dokument, Seiten mit <pagebreak />');
+  ok(/^<!DOCTYPE/.test(one) && (one.match(/<!DOCTYPE/g) || []).length === 1, 'nur ein Dokumentkopf');
   const code = generateReportsModule([{ reportId: 'DEMO_INVOICE_REP', layoutName: '', name: 'Demo', tpl, packed: '' }], { generatedAt: 'x' });
   eq(lintFlowScript(code), []);
+  ok(/join\(pages, "<pagebreak \/>"\)/.test(code), 'html mit <pagebreak />');
   ok(/rdPageCount\(count\(all\), 8, 12/.test(code) && /function images\(/.test(code), 'Seitenfunktionen im Code');
   eq(imageNames(tpl, doc).every((n) => typeof n === 'string'), true);
 });

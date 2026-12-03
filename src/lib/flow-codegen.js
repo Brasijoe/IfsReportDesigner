@@ -12,7 +12,9 @@ import { createFlowBuilder, verbatim } from './flow-elements.js';
 
 export const MODULE_REPORTS = 'RdReports';
 export const MODULE_GATEWAY = 'RdGateway';
-export const GENERATOR_VERSION = 2;
+export const GENERATOR_VERSION = 3;
+/** Seitentrenner für convertHtmlToPdf (page-break-before/after wirken dort nicht). */
+export const PAGE_BREAK = '<pagebreak />';
 
 const vs = (s) => verbatim(s);
 const ident = (s) => String(s).replace(/[^A-Za-z0-9_]/g, '_');
@@ -310,8 +312,8 @@ function reportFunctions(entry, n) {
   const o = tpl.options;
   const l = o.layout;
   const m = o.margin;
-  const result = (pagesExpr) => `{
-        html: first(${pagesExpr}),
+  const result = (pagesExpr, htmlExpr = `first(${pagesExpr})`) => `{
+        html: ${htmlExpr},
         pages: ${pagesExpr},
         css: ${vs(tpl.css)},
         pageSize: "${l.pageSize}", pageOrientation: "${l.pageOrientation}", pageWidth: ${l.pageWidth || 0}, pageHeight: ${l.pageHeight || 0},
@@ -329,17 +331,18 @@ function reportFunctions(entry, n) {
 `);
     return out.join('\r\n');
   }
-  // Seitenumbruch durch Flow: jede Seite eigenes HTML
+  // Seitenumbruch durch Flow: Seitenblöcke in EINEM HTML, getrennt durch <pagebreak /> (live geprüft 2026-12-03)
   textFn(`${fn}_h1`, pg.first.head, out);
   textFn(`${fn}_hn`, pg.next.head, out);
   textFn(`${fn}_f1`, pg.first.foot, out);
   textFn(`${fn}_fn`, pg.next.foot, out);
-  const wrap = (inner) => `${vs(tpl.head + pg.pageOpen)} & (case when c.page = 1 then ${fn}_h1(c) else ${fn}_hn(c) end) & ${inner} & (case when c.page = 1 then ${fn}_f1(c) else ${fn}_fn(c) end) & ${vs(pg.pageClose + tpl.tail)}`;
+  const wrap = (inner) => `${vs(pg.pageOpen)} & (case when c.page = 1 then ${fn}_h1(c) else ${fn}_hn(c) end) & ${inner} & (case when c.page = 1 then ${fn}_f1(c) else ${fn}_fn(c) end) & ${vs(pg.pageClose)}`;
+  const doc = `${vs(tpl.head)} & join(pages, "${PAGE_BREAK}") & ${vs(tpl.tail)}`;
   if (!pg.split) {
     textFn(`${fn}_body`, pg.body, out);
     out.push(`private function ${fn}(c: RdCtx): RdResult {
     let pages = [${wrap(`${fn}_body(c)`)}];
-    return ${result('pages')};
+    return ${result('pages', doc)};
 }
 `);
     return out.join('\r\n');
@@ -358,7 +361,7 @@ function reportFunctions(entry, n) {
     let all = ${sp.cond ? `case when ${E(sp.cond)} then ${E(sp.src)} else c.rows end` : E(sp.src)};
     let pc = rdPageCount(count(all), ${F}, ${N}, ${P});
     let pages = range(1, pc).map(k => ${fn}_page(c with { page: k, pages: pc, rows: rdRows(all, k, ${F}, ${N}) }));
-    return ${result('pages')};
+    return ${result('pages', doc)};
 }
 `);
   return out.join('\r\n');
@@ -373,7 +376,7 @@ export function generateReportsModule(entries, { generatedAt = new Date().toISOS
     '/*',
     `IFS Report Designer – erzeugter Code (Generator v${GENERATOR_VERSION}, ${generatedAt}).`,
     'Nicht von Hand ändern: Die Extension erzeugt dieses Modul aus den Designs neu.',
-    'Aufruf: RdReports.render(reportKey, layoutName, xmlText, locale, images) -> RdResult (pages = HTML je Seite)',
+    'Aufruf: RdReports.render(reportKey, layoutName, xmlText, locale, images) -> RdResult (html = ganzes Dokument, Seiten mit <pagebreak /> getrennt)',
     '        RdReports.images(reportKey, layoutName, xmlText) -> Bildnamen für RdGateway.getImages',
     ...entries.map((e) => `rd-design ${e.reportId} ${e.layoutName || '*'} ${e.name || ''}`.trim()),
     '*/',
@@ -577,31 +580,26 @@ export function buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, mo
     'return RdGateway.getImages(reportKey, names);'
   ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Logos werden geholt …', after: xml });
   const html = f.script('HTML bauen', 'report', [
-    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). pages = HTML je Seite.',
+    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). html = ganzes Dokument.',
     'let locale = isNullOrEmpty(numberFormatting, language);',
     'return RdReports.render(reportKey, layoutName, reportXml, locale, reportImages);'
   ].join('\r\n'), { after: imgs });
   const pdf = f.script('PDF rendern', 'pdf', [
     'open FileSystem;',
     '',
-    '// Jede Seite einzeln rendern (Kopf/Fuß/Seitenzahl je Seite), dann zusammenfügen.',
+    '// Ein Aufruf: Seiten sind im HTML mit <pagebreak /> getrennt (Kopf/Fuß/Seitenzahl je Seite).',
     'let fileName = reportKey & "_" & str(dataKey) & ".pdf";',
     'let margin = { marginTop: report.marginTop, marginBottom: report.marginBottom, marginLeft: report.marginLeft, marginRight: report.marginRight };',
     'let manual = report.pageSize = "Manual";',
-    'let pdfs = report.pages.map(h => case when manual',
-    '    then FileSystem.convertHtmlToPdf(fileName, h, { css: report.css, layout: { pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: report.pageOrientation }, margin: margin })',
-    '    else FileSystem.convertHtmlToPdf(fileName, h, { css: report.css, layout: { pageSize: report.pageSize, pageOrientation: report.pageOrientation }, margin: margin }) end);',
-    'let result = first(pdfs);',
-    'for p in skip(pdfs, 1) {',
-    '    set result = FileSystem.mergePdfs(fileName, { data: result.data }, { data: p.data });',
-    '}',
-    'return result;'
+    'return case when manual',
+    '    then FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: "Manual", pageWidth: report.pageWidth, pageHeight: report.pageHeight, pageOrientation: report.pageOrientation }, margin: margin })',
+    '    else FileSystem.convertHtmlToPdf(fileName, report.html, { css: report.css, layout: { pageSize: report.pageSize, pageOrientation: report.pageOrientation }, margin: margin }) end;'
   ].join('\r\n'), { connector: fileSystemConnector, loadingMessage: 'PDF wird gerendert …', after: html });
   const up = f.script('PDF an IFS zurückgeben', 'upload', 'return RdGateway.uploadPdf(printJobKey, traceId, dataKey, pdf.filename, pdf.data);', { connector: ifsConnector, loadingMessage: 'PDF wird hochgeladen …', after: pdf });
   f.end({ after: up });
   f.annotation([
     'IFS Report Designer – Laufzeit-Flow (External Reports Gateway)',
-    'Start-Parameter = Gateway-Aufruf von IFS. Ablauf: XML holen (Einmal-Token) → Logos holen → HTML je Seite aus Modul RdReports → PDF je Seite + zusammenfügen (File System) → Upload an IFS.',
+    'Start-Parameter = Gateway-Aufruf von IFS. Ablauf: XML holen (Einmal-Token) → Logos holen → HTML aus Modul RdReports (Seiten mit <pagebreak />) → PDF (File System) → Upload an IFS.',
     'Designs ändern nur das Modul RdReports, dieser Flow bleibt gleich.'
   ].join('\n'), { x: 0, y: 180 }, { width: 900, height: 120 });
   return f.toDesigner();

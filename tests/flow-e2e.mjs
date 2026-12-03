@@ -144,7 +144,7 @@ try {
   check('RdGateway angelegt und committet, Automation nicht committet', gw && mock.state.commits.length === commitsBefore + 1 && mock.state.commits.at(-1).id === gw.id && !mock.state.commits.some((c) => c.id === auto.id));
   const rtSteps = auto ? auto.data.filter((e) => e.type === 'step-created') : [];
   const rtScripts = rtSteps.filter((s) => s.stepType === 'script').map((s) => s.configuration.script).join('\n');
-  check('Laufzeit: Logos über getImages, Seiten-PDFs mit mergePdfs', /RdGateway\.getImages/.test(rtScripts) && /mergePdfs/.test(rtScripts));
+  check('Laufzeit: Logos über getImages, ein PDF mit <pagebreak />', /RdGateway\.getImages/.test(rtScripts) && /report\.html/.test(rtScripts) && !/mergePdfs/.test(rtScripts));
   check('RdReports: Seitenumbruch durch Flow und images()', mod && /rdPageCount\(count\(all\)/.test(mod.xml) && /function images\(/.test(mod.xml));
   check('Laufzeit: getFullXml, render, convertHtmlToPdf, uploadPdf', /getFullXml/.test(rtScripts) && /RdReports\.render/.test(rtScripts) && /convertHtmlToPdf/.test(rtScripts) && /uploadPdf/.test(rtScripts));
   const rtStart = rtSteps.filter((x) => x.stepType === 'start');

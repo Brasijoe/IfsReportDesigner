@@ -379,7 +379,7 @@ export function buildTemplate(design, shape, { doc = document, pageType = 'first
 }
 
 // ---------- Seitenumbruch durch Flow ----------
-// Jede Seite wird einzeln gerendert: Kopf (erste/weitere Seite) + Teil des Fließbereichs + Fuß.
+// Jede Seite: Kopf (erste/weitere Seite) + Teil des Fließbereichs + Fuß; Seiten im Modul mit <pagebreak /> verbunden.
 // Die Hauptliste (größte Wiederholung im Fließbereich) wird in Seiten zu je n Zeilen geteilt;
 // auf Folgeseiten werden die offenen Tags samt Tabellenkopf wieder geöffnet.
 

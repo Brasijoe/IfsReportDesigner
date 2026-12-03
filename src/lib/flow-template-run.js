@@ -157,11 +157,12 @@ export function pageCount(n, F, N, P) {
 }
 
 /** Vorlage mit Seitenumbruch durch Flow → HTML je Seite (wie RdResult.pages). */
-export function runTemplatePages(tpl, xmlDoc, { locale = 'en-US', images = [] } = {}) {
+/** Seitenblöcke (ohne Dokument-Kopf/-Ende) wie im Modul RdReports; null = ohne Seitenumbruch durch Flow. */
+function pageBlocks(tpl, xmlDoc, { locale = 'en-US', images = [] } = {}) {
   const pg = tpl.paged;
-  if (!pg) return [runTemplate(tpl, xmlDoc, { locale, images })];
+  if (!pg) return null;
   const base = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images };
-  const wrap = (c, k, inner) => tpl.head + pg.pageOpen + run(k === 1 ? pg.first.head : pg.next.head, c, {}) + inner + run(k === 1 ? pg.first.foot : pg.next.foot, c, {}) + pg.pageClose + tail(tpl);
+  const wrap = (c, k, inner) => pg.pageOpen + run(k === 1 ? pg.first.head : pg.next.head, c, {}) + inner + run(k === 1 ? pg.first.foot : pg.next.foot, c, {}) + pg.pageClose;
   if (!pg.split) return [wrap({ ...base, page: 1, pages: 1 }, 1, run(pg.body, { ...base, page: 1, pages: 1 }, {}))];
   const sp = pg.split;
   const all = !sp.cond || ev(sp.cond, base, {}) ? ev(sp.src, base, {}) : [];
@@ -174,6 +175,20 @@ export function runTemplatePages(tpl, xmlDoc, { locale = 'en-US', images = [] } 
     out.push(wrap(c, k, run(k === 1 ? sp.pre : sp.reopen, c, {}) + run([sp.rowsBody], c, {}) + (k === pc ? run(sp.post, c, {}) : sp.close)));
   }
   return out;
+}
+
+/** Jede Seite als eigenes ganzes Dokument (Vorschau/Tests). */
+export function runTemplatePages(tpl, xmlDoc, opts = {}) {
+  const blocks = pageBlocks(tpl, xmlDoc, opts);
+  if (!blocks) return [runTemplate(tpl, xmlDoc, opts)];
+  return blocks.map((b) => tpl.head + b + tail(tpl));
+}
+
+/** Ein Dokument wie RdReports.render().html: Seiten mit <pagebreak /> getrennt. */
+export function runTemplateDoc(tpl, xmlDoc, opts = {}) {
+  const blocks = pageBlocks(tpl, xmlDoc, opts);
+  if (!blocks) return runTemplate(tpl, xmlDoc, opts);
+  return tpl.head + blocks.join('<pagebreak />') + tail(tpl);
 }
 const tail = (tpl) => tpl.tail;
 
