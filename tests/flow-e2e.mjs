@@ -176,25 +176,25 @@ try {
 
   // Als externes Layout kopieren: IFS-Layout (ExternalReport, leer) + Design + sofort in Flow
   await d.click('[data-fl="copy"]');
-  check('Kopieren: Name aus dem Quell-Layout vorgeschlagen', (await d.inputValue('#pub-copy-name')) === 'DemoInvoiceRepFlow.rdl', await d.inputValue('#pub-copy-name'));
+  check('Kopieren: Name aus dem Quell-Layout vorgeschlagen', (await d.inputValue('#pub-copy-name')) === 'DemoInvoiceRepFlow.irg', await d.inputValue('#pub-copy-name'));
   await d.fill('#pub-copy-name', 'DemoInvoiceRep.irg');
   await d.click('#pub-copy');
   await d.waitForFunction(() => /gibt es|angelegt|Fehler/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 10000 });
   check('Kopieren: bestehender Name wird abgelehnt, nichts angelegt', /gibt es/.test(await d.innerText('#pub-copy-msg')) && !ifsMock.log.some((l) => /NewLayoutFile/.test(l.path) && l.method !== 'GET'), await d.innerText('#pub-copy-msg'));
-  await d.fill('#pub-copy-name', 'DemoInvoiceRepFlow.rdl');
+  await d.fill('#pub-copy-name', 'DemoInvoiceRepFlow.irg');
   await d.fill('#pub-copy-title', 'Flow Test');
   await d.click('#pub-copy');
   await d.waitForFunction(() => /veröffentlicht|Fehler|aber/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 20000 });
   const copyMsg = await d.innerText('#pub-copy-msg');
   const patch = ifsMock.log.find((l) => l.method === 'PATCH' && /NewLayoutFile/.test(l.path));
   check('Kopieren: Layout in IFS als ExternalReport angelegt (Virtual + UploadNewLayoutFile)', /in IFS angelegt/.test(copyMsg) && patch && JSON.parse(patch.body).LayoutType === 'ExternalReport' && JSON.parse(patch.body).LayoutTitle === 'Flow Test' && ifsMock.state.layoutUploads === 1, copyMsg);
-  const copied = await d.evaluate(async () => ({ named: ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {}, work: (await chrome.storage.local.get('rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.rdl'))['rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.rdl'] }));
-  check('Kopieren: Design als „Extern: …“ und als Arbeitskopie des neuen Layouts gespeichert', copied.named['Extern: DemoInvoiceRepFlow.rdl'] && copied.work && copied.work.design && copied.work.design.body);
+  const copied = await d.evaluate(async () => ({ named: ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {}, work: (await chrome.storage.local.get('rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.irg'))['rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.irg'] }));
+  check('Kopieren: Design als „Extern: …“ und als Arbeitskopie des neuen Layouts gespeichert', copied.named['Extern: DemoInvoiceRepFlow.irg'] && copied.work && copied.work.design && copied.work.design.body);
   const modAfterCopy = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdReports');
-  check('Kopieren: sofort in RdReports veröffentlicht (Gateway-Layout = neuer Name)', /DemoInvoiceRepFlow\.rdl/.test(modAfterCopy.xml) && (await d.inputValue('#pub-layout')) === 'DemoInvoiceRepFlow.rdl');
-  await d.waitForFunction(() => /Layout DemoInvoiceRepFlow\.rdl/.test(document.getElementById('d-sub').textContent), null, { timeout: 10000 });
+  check('Kopieren: sofort in RdReports veröffentlicht (Gateway-Layout = neuer Name)', /DemoInvoiceRepFlow\.irg/.test(modAfterCopy.xml) && (await d.inputValue('#pub-layout')) === 'DemoInvoiceRepFlow.irg');
+  await d.waitForFunction(() => /Layout DemoInvoiceRepFlow\.irg/.test(document.getElementById('d-sub').textContent), null, { timeout: 10000 });
   const job2 = await d.evaluate(async () => (await chrome.storage.session.get('rd.job'))['rd.job']);
-  check('Kopieren: Designer arbeitet am neuen Layout, Vorlage/Druck bleibt das .rdl', job2.layoutName === 'DemoInvoiceRepFlow.rdl' && job2.layoutExternal === true && job2.sourceLayout === 'DemoInvoiceRep.rdl', JSON.stringify({ l: job2.layoutName, e: job2.layoutExternal, s: job2.sourceLayout }));
+  check('Kopieren: Designer arbeitet am neuen Layout, Vorlage/Druck bleibt das .rdl', job2.layoutName === 'DemoInvoiceRepFlow.irg' && job2.layoutExternal === true && job2.sourceLayout === 'DemoInvoiceRep.rdl', JSON.stringify({ l: job2.layoutName, e: job2.layoutExternal, s: job2.sourceLayout }));
   await d.screenshot({ path: path.join(OUT, 'designer-flow-dialog.png') });
   await d.close();
 

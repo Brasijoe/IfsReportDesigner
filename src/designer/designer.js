@@ -2364,7 +2364,7 @@ $('flow-open').addEventListener('click', async () => {
   $('pub-rows1').value = pg.first || '';
   $('pub-rows2').value = pg.next || '';
   if (!$('pub-copy-name').dataset.for || $('pub-copy-name').dataset.for !== job.reportId) {
-    $('pub-copy-name').value = String(job.sourceLayout || job.layoutName || job.reportId).replace(/\.[^.]+$/, '') + 'Flow.rdl';
+    $('pub-copy-name').value = String(job.sourceLayout || job.layoutName || job.reportId).replace(/\.[^.]+$/, '') + 'Flow.irg';
     $('pub-copy-name').dataset.for = job.reportId;
   }
   setFlowMode(FL.mode);
@@ -2416,7 +2416,7 @@ $('pub-copy').addEventListener('click', (e) => flBusy(e.currentTarget, async () 
   let created = null;
   try {
     needFlow();
-    if (!name) throw new Error('Namen für das neue Layout eingeben, z. B. „…Flow.rdl“.');
+    if (!name) throw new Error('Namen für das neue Layout eingeben, z. B. „…Flow.irg“.');
     if (!S.design) throw new Error('Kein Design offen.');
     const design = JSON.parse(JSON.stringify(S.design));
     const api = apiFor(job);
@@ -2431,7 +2431,7 @@ $('pub-copy').addEventListener('click', (e) => flBusy(e.currentTarget, async () 
     const entry = { ...(await currentFlowEntry(layoutName)), name: dname, design };
     const r = await publishReport({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId, entry });
     $('pub-layout').value = layoutName;
-    flMsg('pub-copy-msg', 'ok', `Layout „${layoutName}“ in IFS angelegt (External Reports Gateway, leer), Design als „${dname}“ gespeichert und in Flow veröffentlicht (RdReports ${r.created ? 'angelegt' : 'aktualisiert'}). Der Designer arbeitet jetzt am neuen Layout.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+    flMsg('pub-copy-msg', 'ok', `Layout „${layoutName}“ in IFS angelegt (External Reports Gateway, leer), Design als „${dname}“ gespeichert und in Flow veröffentlicht (RdReports ${r.created ? 'angelegt' : 'aktualisiert'}). Der Designer arbeitet jetzt am neuen Layout.` + (/\.irg$/i.test(layoutName) ? '' : ' Hinweis: Laut IFS-Doku sollen externe Layouts auf .irg enden.') + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
     // Weiter am neuen Layout arbeiten; Vorlage bleibt das .rdl (gedruckt wird nie das externe Layout)
     await saveJob({ ...job, layoutName, layoutTitle: created.LayoutTitle || null, layoutType: created.LayoutType || 'ExternalReport', layoutExternal: true, sourceLayout: job.sourceLayout || (/\.rdl$/i.test(job.layoutName || '') && !job.layoutExternal ? job.layoutName : null) });
   } catch (err) {
