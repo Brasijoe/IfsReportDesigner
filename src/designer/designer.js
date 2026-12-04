@@ -583,7 +583,7 @@ function commit(fn, { select } = {}) {
     if (select !== undefined && select !== S.sel) { S.sel = select; render(); }
     return; // nichts geändert (z. B. doppeltes change beim Neuaufbau)
   }
-  S.undo.push(before);
+  S.undo.push({ d: before, sel: S.sel });
   if (S.undo.length > 100) S.undo.shift();
   S.redo = [];
   S.designNote = null;
@@ -593,15 +593,19 @@ function commit(fn, { select } = {}) {
 }
 function undo() {
   if (!S.undo.length) return;
-  S.redo.push(JSON.stringify(S.design));
-  S.design = JSON.parse(S.undo.pop());
+  const u = S.undo.pop();
+  S.redo.push({ d: JSON.stringify(S.design), sel: S.sel });
+  S.design = JSON.parse(u.d);
+  S.sel = u.sel; // Auswahl von vor der Änderung (z. B. das Original nach Rückgängig von Einfügen)
   scheduleWorkSave();
   render();
 }
 function redo() {
   if (!S.redo.length) return;
-  S.undo.push(JSON.stringify(S.design));
-  S.design = JSON.parse(S.redo.pop());
+  const r = S.redo.pop();
+  S.undo.push({ d: JSON.stringify(S.design), sel: S.sel });
+  S.design = JSON.parse(r.d);
+  S.sel = r.sel;
   scheduleWorkSave();
   render();
 }
@@ -636,7 +640,7 @@ function updateEditBar() {
   $('ed-fmt').classList.toggle('on', !!S.fmt);
   document.body.classList.toggle('rd-painting', !!S.fmt);
   $('ed-parent').disabled = !on || !S.sel || !(S.index.get(S.sel) || {}).parentId;
-  $('ed-status').textContent = !S.design ? '' : S.fmt ? `Format von ${S.fmt.from} übertragen: Element anklicken oder Feld hineinziehen · Esc beendet` : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · ');
+  $('ed-status').textContent = $('ed-status').dataset.note || (!S.design ? '' : S.fmt ? `Format von ${S.fmt.from} übertragen: Element anklicken oder Feld hineinziehen · Esc beendet` : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · '));
 }
 
 function select(id) {
@@ -765,9 +769,54 @@ function removeSelected() {
   }, { select: parent || null });
 }
 
-function addElement(kind) {
+// ---------- Kopieren / Einfügen (Strg+C, Strg+X, Strg+V) ----------
+// Die Zwischenablage liegt in localStorage, damit sie auch zwischen Designer-Tabs und Reports funktioniert.
+const CLIP_KEY = 'rd.clip';
+function readClip() {
+  try { const c = JSON.parse(localStorage.getItem(CLIP_KEY) || 'null'); return c && c.el && c.el.type ? c : null; } catch { return null; }
+}
+function copySelected({ cut = false } = {}) {
+  const entry = S.index.get(S.sel);
+  if (!entry) return false;
+  const clip = { format: DESIGN_FORMAT, el: JSON.parse(JSON.stringify(entry.el)), at: Date.now() };
+  try { localStorage.setItem(CLIP_KEY, JSON.stringify(clip)); } catch { /* Speicher voll: nur in diesem Tab */ }
+  S.clip = clip;
+  setStatusNote(cut ? 'Ausgeschnitten' : 'Kopiert – mit Strg+V einfügen');
+  if (cut) removeSelected();
+  return true;
+}
+/** Kopie mit neuen IDs für das Element und alle enthaltenen Elemente. */
+function withFreshIds(src) {
+  const next = idGen();
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[k] = walk(x);
+    if (typeof o.id === 'string' && o.type) o.id = next();
+    return o;
+  };
+  return walk(src);
+}
+function pasteClip() {
+  const clip = readClip() || S.clip;
+  if (!clip || !S.design) return false;
+  addElement(null, withFreshIds(clip.el));
+  setStatusNote('Eingefügt');
+  return true;
+}
+function setStatusNote(t) {
+  const st = $('ed-status');
+  if (!st) return;
+  st.dataset.note = t;
+  st.textContent = t;
+  clearTimeout(setStatusNote.timer);
+  setStatusNote.timer = setTimeout(() => { if (st.dataset.note === t) { delete st.dataset.note; render(); } }, 1800);
+}
+
+function addElement(kind, preset = null) {
   if (!S.design) return;
-  const id = nextId();
+  const id = preset ? preset.id : nextId();
   const entry = S.sel ? S.index.get(S.sel) : null;
   let list;
   let at;
@@ -790,13 +839,23 @@ function addElement(kind) {
     at = list.length;
   }
   let neu;
-  if (kind === 'line') neu = { id, type: 'line', box: { ...(box || {}), width: '5cm' }, style: { borderTop: '0.5pt solid #000000' } };
+  if (preset) {
+    neu = preset;
+    if (box) {
+      // Gleiche Größe, aber unter dem gewählten Element bzw. oben links im Bereich
+      const b = neu.box || {};
+      neu.box = { ...b, left: entry && isAbsHolder(entry.holder) ? (entry.el.box || {}).left || '0cm' : box.left, top: box.top };
+    } else if (neu.box) {
+      delete neu.box.left;
+      delete neu.box.top;
+    }
+  } else if (kind === 'line') neu = { id, type: 'line', box: { ...(box || {}), width: '5cm' }, style: { borderTop: '0.5pt solid #000000' } };
   else {
     neu = { id, type: 'text', value: kind === 'text' ? quote('Neuer Text') : "''", style: { fontSize: '9pt' } };
     if (box) neu.box = { ...box, width: '5cm', height: '0.5cm' };
   }
-  if (!box && neu.box) delete neu.box.left;
-  if (kind !== 'line') applyFormatTo(neu);
+  if (!preset && !box && neu.box) delete neu.box.left;
+  if (!preset && kind !== 'line') applyFormatTo(neu);
   if (entry && isAbsHolder(entry.holder)) {
     // Unter dem gewählten Element einfügen; mit „Automatisch anordnen“ rückt der Rest nach unten
     commit(() => {
@@ -829,7 +888,10 @@ document.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
   if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
   if (e.key === 'Escape' && (S.fmt || document.querySelector('.rd-menu'))) { closeMenu(); setFormat(null); return; }
+  if (mod && e.key.toLowerCase() === 'v' && !e.shiftKey) { if (pasteClip()) e.preventDefault(); return; }
   if (!S.sel) return;
+  if (mod && e.key.toLowerCase() === 'c' && !e.shiftKey) { if (!String(getSelection() || '').trim() && copySelected()) e.preventDefault(); return; }
+  if (mod && e.key.toLowerCase() === 'x' && !e.shiftKey) { if (copySelected({ cut: true })) e.preventDefault(); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelected(); return; }
   if (e.key === 'Escape') { select(null); return; }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -1004,6 +1066,9 @@ $('paper').addEventListener('contextmenu', (e) => {
     item('🖌 Format kopieren', () => setFormat(id)),
     item('Format einfügen', () => commit(() => applyFormatTo(S.index.get(id).el), { select: id }), !S.fmt || S.fmt.from === id),
     S.fmt ? item('Format übertragen beenden', () => setFormat(null)) : null,
+    item('Kopieren (Strg+C)', () => { S.sel = id; copySelected(); }),
+    item('Ausschneiden (Strg+X)', () => { S.sel = id; copySelected({ cut: true }); }),
+    item('Einfügen (Strg+V)', () => { S.sel = id; pasteClip(); }, !(readClip() || S.clip)),
     item('Löschen', () => { S.sel = id; removeSelected(); }));
   document.body.append(m);
   const r = m.getBoundingClientRect();
@@ -2496,3 +2561,6 @@ loadJob().then((job) => {
   }
   return loadAll(job);
 }).catch((e) => msg('error', e.message));
+
+// Für Tests und Fehlersuche (nur lesend gedacht)
+globalThis.__rd = { S };

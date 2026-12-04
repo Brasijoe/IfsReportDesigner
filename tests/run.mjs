@@ -238,6 +238,22 @@ try {
         await designer.fill('#fields-filter', 'CUSTOMER');
         await designer.click('#fields .fieldrow.bindable:has-text("data.CUSTOMER")');
         await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Neuer Text') && document.getElementById('paper').innerText.split('ACME Ltd').length === 3);
+        // Strg+C / Strg+V: Kopie mit neuer ID, Strg+Z nimmt sie zurück
+        await designer.evaluate(() => document.activeElement && document.activeElement.blur());
+        const selBefore = await designer.evaluate(() => document.getElementById('ed-status').textContent);
+        await designer.keyboard.press('Control+c');
+        await designer.keyboard.press('Control+v');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 4);
+        const dup = await designer.evaluate(() => {
+          const ids = [];
+          const walk = (v) => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.type && typeof v.id === 'string') ids.push(v.id); Object.values(v).forEach(walk); } };
+          walk(window.__rd.S.design);
+          return ids.filter((x, i) => ids.indexOf(x) !== i);
+        });
+        if (dup.length) throw new Error('doppelte IDs nach Einfügen: ' + dup.join(', '));
+        await designer.keyboard.press('Control+z');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 3);
+        if (!/Gewählt/.test(selBefore)) throw new Error('kein Element gewählt: ' + selBefore);
         await designer.click('#ed-delete');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
         await designer.fill('#fields-filter', '');
