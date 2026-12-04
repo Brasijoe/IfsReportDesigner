@@ -18,6 +18,8 @@ import { snapRect } from '../lib/snap.js';
 import { insertAbs } from '../lib/arrange.js';
 import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js';
 import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
+import { autoEnhanceSelects } from '../ui/combobox.js';
+autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();

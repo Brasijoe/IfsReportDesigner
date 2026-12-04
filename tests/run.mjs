@@ -31,7 +31,7 @@ try {
     console.log('\n# Unit (Chromium)');
     const page = await browser.newPage();
     page.on('pageerror', (e) => report('Seitenfehler', false, e.message));
-    const files = ['lib.test.js', 'design.test.js', ...(samplesDir ? ['sample.test.js'] : [])];
+    const files = ['lib.test.js', 'design.test.js', 'flow.test.js', ...(samplesDir ? ['sample.test.js'] : [])];
     await page.goto(`${url}/tests/unit.html?files=${files.join(',')}`);
     await page.waitForFunction(() => window.__results, null, { timeout: 60000 });
     for (const r of await page.evaluate(() => window.__results)) report(r.name, r.ok, r.error);
@@ -353,8 +353,8 @@ try {
         await designer.click('#inspect .rule .seg button:has-text("Wenn")');
         const c = designer.locator('#inspect .rule .case').first();
         await c.locator('.row').nth(1).locator('select').selectOption('eq');
-        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').first().fill('ACME Ltd');
-        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input').first().press('Tab');
+        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input:not([role="combobox"])').first().fill('ACME Ltd');
+        await designer.locator('#inspect .rule .case').first().locator('.row').nth(1).locator('input:not([role="combobox"])').first().press('Tab');
         const thenRow = designer.locator('#inspect .rule .case').first().locator('.row').last();
         await thenRow.locator('textarea').fill('Stammkunde');
         await thenRow.locator('textarea').press('Tab');
@@ -387,8 +387,8 @@ try {
         await designer.fill('.rd-pop input', 'custom');
         await designer.click('.rd-pop .pick-list button:has-text("Customer")');
         await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond select').selectOption('eq');
-        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond input').fill('Jemand anderes');
-        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond input').press('Tab');
+        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond input:not([role="combobox"])').fill('Jemand anderes');
+        await designer.locator('#inspect .rule:has-text("Sichtbar") .row.cond input:not([role="combobox"])').press('Tab');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2, null, { timeout: 5000 });
         await designer.screenshot({ path: path.join(OUT, '13-ohne-profi-modus.png') });
         await designer.click('#ed-delete');

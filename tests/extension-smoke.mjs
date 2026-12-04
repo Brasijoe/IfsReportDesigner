@@ -37,6 +37,11 @@ try {
   await d.goto(`chrome-extension://${id}/src/designer/designer.html`);
   await d.waitForSelector('#d-msg .msg');
   check('Designer startet', (await d.locator('#d-msg').innerText()).includes('Noch kein Report'));
+  const f = await ctx.newPage();
+  f.on('pageerror', (e) => errors.push(e.message));
+  await f.goto(`chrome-extension://${id}/src/flow/flow.html`);
+  await f.waitForFunction(() => document.getElementById('flow-pill').textContent.includes('kein'));
+  check('Flow-Seite startet (ohne Token)', await f.isVisible('#flow-hint'));
   check('Keine Skriptfehler', errors.length === 0, errors.join(' | '));
 } finally {
   await ctx.close();

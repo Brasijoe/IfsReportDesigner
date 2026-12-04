@@ -3,7 +3,8 @@ import { createStore } from '../lib/store.js';
 import { discoverRealm, normalizeBaseUrl } from '../lib/ifs-auth.js';
 import { createIfsClient } from '../lib/ifs-client.js';
 import { createIfsApi, reportIdToProjection } from '../lib/ifs-api.js';
-import { createCombobox } from '../ui/combobox.js';
+import { createCombobox, autoEnhanceSelects } from '../ui/combobox.js';
+autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 import { saveJob, focusOrOpenDesigner } from '../lib/job.js';
 
 const $ = (id) => document.getElementById(id);
