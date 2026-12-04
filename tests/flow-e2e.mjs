@@ -28,7 +28,8 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 1000 } });
   await ctx.addInitScript({ path: path.join(HERE, 'e2e', 'chrome-mock.js') });
   await ctx.route(`${FLOW}/**`, mock.handler);
-  await ctx.route(`${IFS}/**`, createMockIfs({ fixtures: path.join(HERE, 'fixtures') }).handler);
+  const ifsMock = createMockIfs({ fixtures: path.join(HERE, 'fixtures') });
+  await ctx.route(`${IFS}/**`, ifsMock.handler);
   const errors = [];
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
@@ -161,6 +162,24 @@ try {
   await page.click('#pub-from-load');
   await page.waitForFunction(() => /\(2\)/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
   check('Aus Flow laden überschreibt nichts (zweiter Name)', Object.keys(await page.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {})).length === 2);
+
+  // Als externes Layout kopieren: IFS-Layout (ExternalReport, leer) + Design + sofort in Flow
+  check('Kopieren: Name aus dem Quell-Layout vorgeschlagen', (await page.inputValue('#pub-copy-name')) === 'DemoInvoiceRepFlow.rdl', await page.inputValue('#pub-copy-name'));
+  await page.fill('#pub-copy-name', 'DemoInvoiceRep.irg');
+  await page.click('#pub-copy');
+  await page.waitForFunction(() => /gibt es|angelegt|Fehler/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 10000 });
+  check('Kopieren: bestehender Name wird abgelehnt, nichts angelegt', /gibt es/.test(await page.innerText('#pub-copy-msg')) && !ifsMock.log.some((l) => /NewLayoutFile/.test(l.path) && l.method !== 'GET'), await page.innerText('#pub-copy-msg'));
+  await page.fill('#pub-copy-name', 'DemoInvoiceRepFlow.rdl');
+  await page.fill('#pub-copy-title', 'Flow Test');
+  await page.click('#pub-copy');
+  await page.waitForFunction(() => /veröffentlicht|Fehler|aber/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 20000 });
+  const copyMsg = await page.innerText('#pub-copy-msg');
+  const patch = ifsMock.log.find((l) => l.method === 'PATCH' && /NewLayoutFile/.test(l.path));
+  check('Kopieren: Layout in IFS als ExternalReport angelegt (Virtual + UploadNewLayoutFile)', /in IFS angelegt/.test(copyMsg) && patch && JSON.parse(patch.body).LayoutType === 'ExternalReport' && JSON.parse(patch.body).LayoutTitle === 'Flow Test' && ifsMock.state.layoutUploads === 1, copyMsg);
+  const copied = await page.evaluate(async () => ({ named: ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {}, work: (await chrome.storage.local.get('rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.rdl'))['rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.rdl'] }));
+  check('Kopieren: Design als „Extern: …“ und als Arbeitskopie des neuen Layouts gespeichert', copied.named['Extern: DemoInvoiceRepFlow.rdl'] && copied.work && copied.work.design && copied.work.design.body);
+  const modAfterCopy = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdReports');
+  check('Kopieren: sofort in RdReports veröffentlicht (Gateway-Layout = neuer Name)', /DemoInvoiceRepFlow\.rdl/.test(modAfterCopy.xml) && (await page.inputValue('#pub-layout')) === 'DemoInvoiceRepFlow.rdl');
 
   // 4. Laufzeit-Flow
   await page.selectOption('#rt-ifs', 'con-ifs');
