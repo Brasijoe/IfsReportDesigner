@@ -150,6 +150,18 @@ try {
   await page.waitForFunction(() => /aktualisiert/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
   check('Zweites Veröffentlichen ersetzt den Eintrag (ein Modul, Report einmal)', [...mock.state.items.values()].filter((i) => i.name === 'RdReports').length === 1 && (await page.innerText('#pub-msg')).match(/DEMO_INVOICE_REP/g).length === 1);
 
+  // Aus Flow laden: Design aus RdReports zurück als benanntes Design
+  await page.click('#pub-from-list');
+  await page.waitForFunction(() => /gefunden/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
+  await page.click('#pub-from-load');
+  await page.waitForFunction(() => /gespeichert/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
+  const loaded = await page.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {});
+  const lname = Object.keys(loaded).find((n) => /^Flow: DemoInvoiceRep\.irg/.test(n));
+  check('Aus Flow laden: Design als benanntes Design gespeichert und gewählt', !!lname && loaded[lname].design && loaded[lname].design.body && (await page.inputValue('#pub-design')) === 'named:' + lname, Object.keys(loaded).join('|'));
+  await page.click('#pub-from-load');
+  await page.waitForFunction(() => /\(2\)/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
+  check('Aus Flow laden überschreibt nichts (zweiter Name)', Object.keys(await page.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {})).length === 2);
+
   // 4. Laufzeit-Flow
   await page.selectOption('#rt-ifs', 'con-ifs');
   const commitsBefore = mock.state.commits.length;
