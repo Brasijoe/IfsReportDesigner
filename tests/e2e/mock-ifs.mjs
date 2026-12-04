@@ -61,6 +61,26 @@ export function createMockIfs({ fixtures, samplesDir }) {
       return json(route, { '@odata.count': list.length + 540, value: list });
     }
     if ((m = /^ReportDefinitionsHandling\.svc\/ReportDefinitions\(ReportId='([^']+)'\)\/ReportLayoutDefinitionArray$/.exec(rest))) return json(route, { value: byId(m[1]).layouts });
+    // Assistent „Neue Layout-Datei“ (Virtual NewLayoutFile), wie live mitgeschnitten
+    if ((m = /^ReportDefinitionsHandling\.svc\/ValidateLayoutName\(LayoutName='([^']*)'\)$/.exec(rest))) return json(route, { value: /\.(rdl|irg)$/i.test(m[1]) ? 'TRUE' : 'FALSE' });
+    if (rest === 'ReportDefinitionsHandling.svc/NewLayoutFile/IfsApp.ReportDefinitionsHandling.ReportLayoutDefinitionVirtual_Default()')
+      return json(route, { Objkey: null, DesignTime: false, InUse: true, PreventOverwrite: false, ReportId: null, LayoutName: null, LayoutTitle: null, PaperFormat: null, LayoutType: 'ReportDesigner' });
+    if (rest === 'ReportDefinitionsHandling.svc/NewLayoutFile' && method === 'POST') {
+      state.newLayout = { ...JSON.parse(body), Objkey: 'NL1' };
+      return json(route, { ...state.newLayout, '@odata.etag': 'W/"1"' }, 201);
+    }
+    if (rest === "ReportDefinitionsHandling.svc/NewLayoutFile(Objkey='NL1')" && method === 'PATCH') {
+      Object.assign(state.newLayout, JSON.parse(body));
+      return json(route, { ...state.newLayout, '@odata.etag': 'W/"2"' });
+    }
+    if (rest === 'ReportDefinitionsHandling.svc/UploadNewLayoutFile' && method === 'POST') {
+      const n = state.newLayout;
+      if (!n || JSON.parse(body).Objkey !== n.Objkey) return json(route, { error: { message: 'unknown Objkey' } }, 400);
+      byId(n.ReportId).layouts.push({ LayoutName: n.LayoutName, LayoutTitle: n.LayoutTitle, LayoutType: n.LayoutType, Status: 'Active', PaperFormat: 'Other', IsCoreLayout: false });
+      state.layoutUploads = (state.layoutUploads || 0) + 1;
+      state.newLayout = null;
+      return route.fulfill({ status: 204 });
+    }
     if ((m = /^ReportDefinitionsHandling\.svc\/ReportDefinitions\(ReportId='([^']+)'\)\/ExportSchema$/.exec(rest))) {
       const r = byId(m[1]);
       return route.fulfill({ status: 200, contentType: 'application/xsd', body: r.sample ? sample(r.sample.xsd) : f('demo.xsd') });

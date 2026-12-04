@@ -78,6 +78,12 @@
       <div id="pub-msg"></div>
       <pre class="code" id="pub-pre" hidden></pre>
       <div class="grid2">
+        <div class="field"><label for="pub-copy-name">Als externes Layout kopieren <span class="info-tip" tabindex="0"><span class="tip">Legt in IFS ein neues, leeres Layout vom Typ „External Reports Gateway“ an (bestehende Layouts werden nie überschrieben), übernimmt das gewählte Design (sonst den Import aus dem .rdl) als Design für das neue Layout und veröffentlicht es sofort in Flow (RdReports, Gateway-Layout = neuer Name). Danach im Side Panel das neue Layout wählen und weiterbearbeiten. Drucke laufen nie über das externe Layout.</span></span></label><input id="pub-copy-name" type="text" placeholder="z. B. CustomerOrderConfRepFlow.rdl"></div>
+        <div class="field"><label for="pub-copy-title">Titel in IFS</label><input id="pub-copy-title" type="text" placeholder="leer = Name ohne Endung"></div>
+      </div>
+      <div class="actions"><button id="pub-copy">Kopieren (IFS + Flow)</button></div>
+      <div id="pub-copy-msg"></div>
+      <div class="grid2">
         <div class="field"><label for="pub-from">Aus Flow laden <span class="info-tip" tabindex="0"><span class="tip">Holt ein veröffentlichtes Design aus dem Modul RdReports zurück und speichert es als benanntes Design („Flow: …“). Danach im Designer unter „Gespeicherte Designs“ öffnen und weiterbearbeiten. Lokale Designs werden nicht überschrieben.</span></span></label><select id="pub-from"></select></div>
         <div class="field"><label>&nbsp;</label><div class="actions"><button class="secondary" id="pub-from-list">Liste aus Flow holen</button><button class="secondary" id="pub-from-load">Laden</button></div></div>
       </div>

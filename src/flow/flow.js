@@ -8,6 +8,8 @@ autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 import { createStore } from '../lib/store.js';
 import { createIfsClient } from '../lib/ifs-client.js';
 import { createIfsApi } from '../lib/ifs-api.js';
+import { parseXml } from '../lib/xml-utils.js';
+import { importRdl } from '../lib/rdl-import.js';
 import { createDesignStore } from '../lib/design-store.js';
 import { parseXsd } from '../lib/xsd-sample.js';
 import { shapeFromModel } from '../lib/data-json.js';
@@ -263,6 +265,7 @@ async function loadPub() {
   fillSelect($('pub-design'), opts, opts[0] && opts[0].value, opts.length ? null : '– kein Design gespeichert: im Designer bearbeiten –');
   const p = await prefs();
   $('pub-layout').value = (p.gatewayLayouts || {})[job.reportId] || '';
+  if (!$('pub-copy-name').value && job.layoutName) $('pub-copy-name').value = String(job.sourceLayout || job.layoutName).replace(/\.[^.]+$/, '') + 'Flow.rdl';
   const pg = (p.paging || {})[job.reportId] || { mode: 'flow' };
   $('pub-paging').value = pg.mode === 'off' ? 'off' : 'flow';
   $('pub-rows1').value = pg.first || '';
@@ -270,14 +273,22 @@ async function loadPub() {
   updateCards();
 }
 
-async function currentEntry() {
+const ifsApi = (job) => createIfsApi(createIfsClient({ baseUrl: job.baseUrl, getToken: () => store.getToken(job.baseUrl), clearToken: () => store.clearToken(job.baseUrl) }));
+
+/** Gewähltes Design (Arbeitskopie oder benannt); null, wenn keins gewählt ist. */
+async function selectedDesign() {
   const job = state.job;
   const sel = $('pub-design').value;
-  if (!sel) throw new Error('Kein Design gewählt. Erst im Designer ein Design bearbeiten oder speichern.');
+  if (!sel) return null;
   const design = sel === 'work' ? ((await dstore.getWork(job.reportId, job.layoutName)) || {}).design : await dstore.load(job.reportId, sel.slice(6));
   if (!design) throw new Error('Design nicht gefunden.');
+  return { design, name: sel === 'work' ? `Arbeitskopie ${job.layoutName || ''}`.trim() : sel.slice(6) };
+}
+
+async function ensureShape() {
+  const job = state.job;
   if (!state.shape || state.shapeFor !== job.reportId) {
-    const api = createIfsApi(createIfsClient({ baseUrl: job.baseUrl, getToken: () => store.getToken(job.baseUrl), clearToken: () => store.clearToken(job.baseUrl) }));
+    const api = ifsApi(job);
     let xsd;
     try {
       xsd = await api.getSchema(job.reportId);
@@ -287,11 +298,20 @@ async function currentEntry() {
     state.shape = shapeFromModel(parseXsd(xsd));
     state.shapeFor = job.reportId;
   }
+  return state.shape;
+}
+
+async function currentEntry() {
+  const job = state.job;
+  const picked = await selectedDesign();
+  if (!picked) throw new Error('Kein Design gewählt. Erst im Designer ein Design bearbeiten oder speichern.');
+  const { design } = picked;
+  await ensureShape();
   const layoutName = $('pub-layout').value.trim();
   await savePrefs({ gatewayLayouts: { ...((await prefs()).gatewayLayouts || {}), [job.reportId]: layoutName } });
   const paging = { mode: $('pub-paging').value, first: Number($('pub-rows1').value) || null, next: Number($('pub-rows2').value) || null };
   await savePrefs({ paging: { ...((await prefs()).paging || {}), [job.reportId]: paging } });
-  return { reportId: job.reportId, layoutName, paging, name: sel === 'work' ? `Arbeitskopie ${job.layoutName || ''}`.trim() : sel.slice(6), design, shape: state.shape, savedAt: new Date().toISOString() };
+  return { reportId: job.reportId, layoutName, paging, name: picked.name, design, shape: state.shape, savedAt: new Date().toISOString() };
 }
 
 $('pub-code').addEventListener('click', (e) => busy(e.currentTarget, async () => {
@@ -314,6 +334,48 @@ $('pub-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     message('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. ${r.paging} Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
   } catch (err) {
     message('pub-msg', 'error', err.message);
+  }
+}));
+
+// Als externes Layout kopieren: IFS-Layout (leer, ExternalReport) + Design + sofort in Flow veröffentlichen
+$('pub-copy').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('pub-copy-msg', '', '');
+  const job = state.job;
+  const name = $('pub-copy-name').value.trim();
+  let created = null;
+  try {
+    if (!job) throw new Error('Erst im Side Panel Report und Layout wählen.');
+    if (!state.orgId || !$('f-pkg').value) throw new Error('Erst mit Flow verbinden und ein Package wählen.');
+    if (!name) throw new Error('Namen für das neue Layout eingeben, z. B. „…Flow.rdl“.');
+    const api = ifsApi(job);
+    await ensureShape();
+    // Quelle: gewähltes Design, sonst Import aus dem Quell-.rdl (nie aus einem externen Layout)
+    let design = ((await selectedDesign()) || {}).design;
+    if (!design) {
+      const src = job.sourceLayout || job.layoutName;
+      if (!src || !/\.rdl$/i.test(src)) throw new Error('Kein Design gewählt und kein .rdl-Layout als Quelle. Im Side Panel ein .rdl-Layout wählen.');
+      design = importRdl(parseXml(await api.getLayout(job.reportId, src), 'Layout (.rdl)'), { shape: state.shape, reportId: job.reportId, layoutName: src }).design;
+    }
+    design = JSON.parse(JSON.stringify(design));
+    created = await api.createExternalLayout({ reportId: job.reportId, layoutName: name, layoutTitle: $('pub-copy-title').value.trim(), onStep: (t) => message('pub-copy-msg', 'info', t + ' …') });
+    const layoutName = created.LayoutName;
+    // Design für das neue Layout: Arbeitskopie (Designer öffnet sie) und benanntes Design
+    await dstore.setWork(job.reportId, layoutName, design);
+    const taken = new Set((await dstore.list(job.reportId)).map((d) => d.name));
+    let dname = `Extern: ${layoutName}`;
+    for (let i = 2; taken.has(dname); i++) dname = `Extern: ${layoutName} (${i})`;
+    await dstore.save(job.reportId, dname, design);
+    message('pub-copy-msg', 'info', 'In Flow veröffentlichen …');
+    const paging = { mode: $('pub-paging').value, first: Number($('pub-rows1').value) || null, next: Number($('pub-rows2').value) || null };
+    const entry = { reportId: job.reportId, layoutName, paging, name: dname, design, shape: state.shape, savedAt: new Date().toISOString() };
+    const r = await publishReport({ flow, orgId: state.orgId, packageId: $('f-pkg').value, entry });
+    await savePrefs({ gatewayLayouts: { ...((await prefs()).gatewayLayouts || {}), [job.reportId]: layoutName } });
+    await savePrefs({ paging: { ...((await prefs()).paging || {}), [job.reportId]: paging } });
+    await loadPub();
+    $('pub-design').value = 'named:' + dname;
+    message('pub-copy-msg', 'ok', `Layout „${layoutName}“ in IFS angelegt (External Reports Gateway, leer). Design als „${dname}“ gespeichert und in Flow veröffentlicht (RdReports ${r.created ? 'angelegt' : 'aktualisiert'}). Zum Weiterarbeiten im Side Panel das Layout „${layoutName}“ wählen.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+  } catch (err) {
+    message('pub-copy-msg', 'error', (created ? `Layout „${created.LayoutName}“ ist in IFS angelegt, aber: ` : '') + err.message + (created ? ' Mit „In Flow veröffentlichen“ (Gateway-Layout = neuer Name) erneut versuchen.' : ''));
   }
 }));
 

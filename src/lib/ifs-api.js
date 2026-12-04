@@ -58,6 +58,48 @@ export function createIfsApi(client, { pollMs = 1500, timeoutMs = 120000 } = {})
   const getLayout = (reportId, layoutName) =>
     client.getText(`ReportDefinitionsHandling.svc/ReportLayoutDefinitions(ReportId=${key(reportId)},LayoutName=${key(layoutName)})/Layout`);
 
+  // ---------- Externes Layout anlegen (External Reports Gateway) ----------
+  // Ablauf wie der Web-Client (Assistent „Neue Layout-Datei“, live 26R1 mitgeschnitten):
+  // Virtual NewLayoutFile: _Default() → POST → PATCH Felder → UploadNewLayoutFile(Objkey).
+  // Das Layout bleibt in IFS leer; den Inhalt rendert Flow. Bestehende Layouts werden nie überschrieben.
+  const RDH = 'ReportDefinitionsHandling.svc/';
+
+  async function validateLayoutName(layoutName) {
+    const r = await client.get(`${RDH}ValidateLayoutName(LayoutName=${key(layoutName)})`);
+    return String(r && r.value).toUpperCase() === 'TRUE';
+  }
+
+  async function createExternalLayout({ reportId, layoutName, layoutTitle = '', onStep = () => {} }) {
+    const name = String(layoutName || '').trim();
+    if (!name) throw new Error('Kein Name für das neue Layout.');
+    onStep('Name prüfen');
+    const existing = await listLayouts(reportId);
+    if (existing.some((l) => String(l.LayoutName).toLowerCase() === name.toLowerCase()))
+      throw new Error(`Layout „${name}“ gibt es für ${reportId} schon. Bitte einen neuen Namen wählen (bestehende Layouts werden nie überschrieben).`);
+    if (!(await validateLayoutName(name))) throw new Error(`IFS lehnt den Namen „${name}“ ab. Der Name braucht eine Endung, z. B. .rdl oder .irg, und keine Leerzeichen.`);
+    onStep('Layout in IFS anlegen');
+    const defaults = (await client.get(`${RDH}NewLayoutFile/IfsApp.ReportDefinitionsHandling.ReportLayoutDefinitionVirtual_Default()`)) || {};
+    const body = {};
+    for (const [k, v] of Object.entries(defaults)) if (!k.startsWith('@') && !/^(Objkey|Objmodified|ObjCreatedBy|luname|keyref|FileData)$/.test(k) && v !== null) body[k] = v;
+    body.ReportId = reportId;
+    const v = await client.post(`${RDH}NewLayoutFile`, body);
+    const objkey = v && v.Objkey;
+    if (!objkey) throw new Error('IFS hat keinen Datensatz für das neue Layout angelegt.');
+    const path = `${RDH}NewLayoutFile(Objkey=${key(objkey)})`;
+    try {
+      await client.patch(path, { LayoutName: name, LayoutTitle: layoutTitle || name.replace(/\.[^.]+$/, ''), LayoutType: 'ExternalReport' }, v['@odata.etag']);
+      await client.post(`${RDH}UploadNewLayoutFile`, { Objkey: objkey });
+    } catch (e) {
+      await client.post(`${path}/IfsApp.ReportDefinitionsHandling.ReportLayoutDefinitionVirtual_CleanupVirtualEntity`, {}).catch(() => {});
+      throw e;
+    }
+    onStep('Layout nachlesen');
+    const created = (await listLayouts(reportId)).find((l) => String(l.LayoutName).toLowerCase() === name.toLowerCase());
+    if (!created) throw new Error(`IFS hat „${name}“ nicht angelegt (nach dem Speichern nicht in der Layoutliste).`);
+    if (created.LayoutType !== 'ExternalReport') throw new Error(`„${name}“ wurde angelegt, aber mit Typ ${created.LayoutType} statt ExternalReport. Bitte in IFS prüfen.`);
+    return created;
+  }
+
   const getSchema = (reportId) => client.getText(`ReportDefinitionsHandling.svc/ReportDefinitions(ReportId=${key(reportId)})/ExportSchema`);
 
   // ---------- Report bestellen ----------
@@ -219,7 +261,7 @@ export function createIfsApi(client, { pollMs = 1500, timeoutMs = 120000 } = {})
 
   return {
     listReportImages, getImage,
-    listReports, getReport, listLayouts, getLayout, getSchema,
+    listReports, getReport, listLayouts, getLayout, getSchema, validateLayoutName, createExternalLayout,
     getOrderMetadata, orderReport, waitForArchive, latestArchiveForReport,
     getXml, getFullXml, latestPrintJob, getNoPrintoutPrinter, printToNoPrintout, getPdf
   };
