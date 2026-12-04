@@ -19,6 +19,9 @@ import { insertAbs } from '../lib/arrange.js';
 import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js';
 import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
 import { autoEnhanceSelects } from '../ui/combobox.js';
+import { saveJob } from '../lib/job.js';
+import { reportIdToProjection } from '../lib/ifs-api.js';
+import { fetchReportData, printLayoutFor } from '../lib/report-data.js';
 autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 
 const $ = (id) => document.getElementById(id);
@@ -91,6 +94,18 @@ bindSeg('view', 'view', applyView);
 bindSeg('dview', 'dview', showData);
 bindSeg('hx', 'hx', showExport);
 bindSeg('pv', 'pv', applyPreview);
+document.querySelectorAll('[data-src],[data-data],[data-cond],[data-page]').forEach((b) => b.addEventListener('click', () => syncOptDot()));
+
+// Vorschau-Optionen: selten gebrauchte Schalter in einem Ausklappbereich
+function setOptOpen(on) {
+  $('opt-panel').hidden = !on;
+  $('opt-toggle').setAttribute('aria-expanded', String(on));
+}
+$('opt-toggle').addEventListener('click', () => setOptOpen($('opt-panel').hidden));
+document.addEventListener('pointerdown', (e) => {
+  if (!$('opt-panel').hidden && !e.target.closest('.tb-pop') && !e.target.closest('.combo-list')) setOptOpen(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('opt-panel').hidden) setOptOpen(false); });
 $('t-rows').value = prefs.rows;
 $('t-rows').addEventListener('change', () => {
   prefs.rows = Math.max(1, Math.min(20, Number($('t-rows').value) || 3));
@@ -150,23 +165,26 @@ async function loadAll(job) {
     return;
   }
   $('d-title').textContent = `${job.reportId}${job.reportTitle ? ' – ' + job.reportTitle : ''}`;
-  $('d-sub').textContent = [job.layoutName && `Layout ${job.layoutName}`, job.resultKey && `ResultKey ${job.resultKey}`, job.printJobId && `Druckauftrag ${job.printJobId}`, new URL(job.baseUrl).host].filter(Boolean).join(' · ');
+  $('d-sub').textContent = [job.layoutName && `Layout ${job.layoutName}`, job.sourceLayout && job.sourceLayout !== job.layoutName && `Vorlage ${job.sourceLayout}`, job.resultKey && `ResultKey ${job.resultKey}`, job.printJobId && `Druckauftrag ${job.printJobId}`, new URL(job.baseUrl).host].filter(Boolean).join(' · ');
   if (!prefs.locale) prefs.locale = job.numberFormatting || 'en-US';
   $('t-locale').value = prefs.locale;
   const src = $('d-source');
-  src.textContent = job.xmlKind === 'full' ? 'volles XML (mit Beschriftungen)' : job.xmlKind === 'data' ? 'Daten-XML (ohne Beschriftungen)' : 'ohne IFS-Daten';
+  src.textContent = job.xmlKind === 'full' ? 'echte Daten (mit Beschriftungen)' : job.xmlKind === 'data' ? 'echte Daten (ohne Beschriftungen)' : 'Beispieldaten';
+  src.title = job.xmlKind === 'full' ? 'Volles XML aus dem Druckauftrag' : job.xmlKind === 'data' ? 'Daten-XML aus dem Archiv' : 'Ohne IFS-Daten: Beispielwerte aus dem Schema (.xsd)';
+  $('fill-real').disabled = !job.baseUrl;
   src.className = 'pill ' + (job.xmlKind === 'full' ? 'ok' : 'warn');
 
   const api = apiFor(job);
   $('html-info').textContent = 'lädt …';
   const tasks = [];
-  if (job.layoutName && /\.rdl$/i.test(job.layoutName)) {
-    tasks.push(api.getLayout(job.reportId, job.layoutName).then((t) => {
+  const rdlName = job.sourceLayout || (job.layoutName && /\.rdl$/i.test(job.layoutName) ? job.layoutName : null);
+  if (rdlName) {
+    tasks.push(api.getLayout(job.reportId, rdlName).then((t) => {
       S.rdlDoc = parseXml(t, 'Layout (.rdl)');
       S.layoutInfo = describeLayout(S.rdlDoc);
     }).catch((e) => msg('error', 'Layout nicht geladen: ' + e.message)));
   } else {
-    msg('warn', job.layoutName ? `„${job.layoutName}“ ist kein .rdl-Layout: Import nicht möglich, ein leeres Design ist möglich (Tab „Design“).` : 'Kein Layout gewählt.');
+    msg('warn', job.layoutName ? `Zu „${job.layoutName}“ gibt es kein .rdl-Layout als Vorlage: Import nicht möglich, ein leeres Design ist möglich (Tab „Design“).` : 'Kein Layout gewählt.');
   }
   S.images = null;
   S.imageBlobs = new Map();
@@ -244,9 +262,13 @@ $('t-lang').addEventListener('change', async () => {
 });
 $('lbl-fetch').addEventListener('click', () => fetchLabels(false));
 const autoTried = new Set();
+const NON_DEFAULT = { src: 'design', data: 'ifs', cond: 'apply', page: 'first' };
+function syncOptDot() {
+  $('opt-dot').hidden = Object.entries(NON_DEFAULT).every(([k, v]) => prefs[k] === v);
+}
 /** Fehlen echte Beschriftungen, einmal je Sprache selbst holen (Druck nur auf NO_PRINTOUT). */
 function autoFetchLabels() {
-  if (!S.job || !S.job.baseUrl || !S.job.layoutName || S.job.xmlKind === 'none') return;
+  if (!S.job || !S.job.baseUrl || !printLayoutFor(S.job) || S.job.xmlKind === 'none') return;
   const need = S.labelState === 'placeholder' || (S.labels && !S.labels.xml && prefs.src === 'rdl');
   const key = `${S.job.reportId}.${S.lang}`;
   if (!need || autoTried.has(key)) return;
@@ -263,16 +285,17 @@ async function fetchLabels(auto) {
   const old = 'Aus IFS holen';
   if (auto) { pill.className = 'pill'; pill.textContent = 'werden geholt …'; }
   try {
-    if (!S.job.layoutName) throw new Error('Kein Layout gewählt; der Druck braucht ein Layout.');
+    const printLayout = printLayoutFor(S.job);
+    if (!printLayout) throw new Error('Kein .rdl-Layout zum Drucken; externe Layouts werden nicht gedruckt (das würde das Gateway auslösen).');
     btn.textContent = 'Archiv-Eintrag suchen …';
     let rk = S.job.resultKey;
     if (!rk) {
       const a = await api.latestArchiveForReport(S.job.reportId);
-      if (!a) throw new Error('Kein Archiv-Eintrag für diesen Report. Einmal im Side Panel „Report bestellen“, danach geht es.');
+      if (!a) throw new Error('Kein Archiv-Eintrag für diesen Report. Einmal „Mit echten Daten füllen“, danach geht es.');
       rk = a.ResultKey;
     }
     btn.textContent = 'Druck auf NO_PRINTOUT …';
-    const pj = await api.printToNoPrintout({ resultKey: rk, layoutName: S.job.layoutName, langCode: lang, numberFormatting: prefs.locale || 'en-US' });
+    const pj = await api.printToNoPrintout({ resultKey: rk, layoutName: printLayout, langCode: lang, numberFormatting: prefs.locale || 'en-US' });
     btn.textContent = 'Volles XML holen …';
     const got = extractLabels(await api.getFullXml(pj.PrintJobId));
     if (!got) throw new Error('Das volle XML enthält keine Beschriftungen.');
@@ -2037,13 +2060,221 @@ $('hx-download').addEventListener('click', async () => {
   download(`${S.job.reportId}.css`, r.css, 'text/css');
 });
 
+// ---------- Mit echten Daten füllen ----------
+// Bestellen (Parameter aus dem $metadata der Report-Projection) oder vorhandenen ResultKey laden.
+// Gedruckt wird nur auf NO_PRINTOUT, und nie mit einem externen Layout (siehe printLayoutFor).
+const F = { mode: 'order', meta: null, projection: null, metaFor: null, running: false };
+document.querySelectorAll('[data-fill]').forEach((b) => b.addEventListener('click', () => setFillMode(b.dataset.fill)));
+function setFillMode(m) {
+  F.mode = m;
+  document.querySelectorAll('[data-fill]').forEach((b) => b.classList.toggle('on', b.dataset.fill === m));
+  document.querySelectorAll('[data-fill-body]').forEach((b) => (b.hidden = b.dataset.fillBody !== m));
+  $('run-order').hidden = m !== 'order';
+  $('run-archive').hidden = m !== 'rk';
+  fillMsg();
+}
+function fillMsg(kind, text) {
+  const box = $('run-msg');
+  box.innerHTML = '';
+  if (text) box.appendChild(el('div', { class: 'msg ' + kind }, text));
+}
+$('fill-real').addEventListener('click', openFill);
+$('fill-cancel').addEventListener('click', () => !F.running && $('fill-dlg').close());
+$('fill-dlg').addEventListener('cancel', (e) => F.running && e.preventDefault());
+
+async function openFill() {
+  if (!S.job || !S.job.baseUrl) return;
+  $('run-steps').innerHTML = '';
+  fillMsg();
+  const pl = printLayoutFor(S.job);
+  $('opt-pdf').disabled = !pl;
+  if (!pl) $('opt-pdf').checked = false;
+  $('fill-print-layout').textContent = pl
+    ? `Druck mit Layout ${pl}${pl !== S.job.layoutName ? ' (Vorlage; das gewählte Layout selbst wird nicht gedruckt)' : ''}.`
+    : 'Kein .rdl-Layout zum Drucken: es gibt nur das Daten-XML, ohne Beschriftungen und ohne IFS-PDF.';
+  if (S.job.resultKey) $('opt-rk').value = S.job.resultKey;
+  setFillMode(F.mode);
+  $('fill-dlg').showModal();
+  if (F.metaFor !== S.job.baseUrl + '|' + S.job.reportId) await loadParams();
+}
+
+async function loadParams(projectionOverride) {
+  const box = $('params-box');
+  box.innerHTML = '<div class="small muted"><span class="spinner"></span> Parameter werden gelesen …</div>';
+  const projection = (projectionOverride || reportIdToProjection(S.job.reportId)).replace(/\.svc$/i, '');
+  $('p-projection').value = projection;
+  F.projection = projection;
+  F.metaFor = S.job.baseUrl + '|' + S.job.reportId;
+  try {
+    F.meta = await apiFor(S.job).getOrderMetadata(projection);
+    renderParams(F.meta.params);
+  } catch (e) {
+    F.meta = null;
+    box.innerHTML = '';
+    fillMsg('error', `${e.message} – Bestellen geht so nicht; „Vorhandener ResultKey“ schon.`);
+  }
+}
+$('p-reload').addEventListener('click', () => S.job && loadParams($('p-projection').value.trim()));
+
+function renderParams(params) {
+  const box = $('params-box');
+  box.innerHTML = '';
+  $('fill-req-hint').hidden = !params.some((p) => !p.nullable);
+  if (!params.length) {
+    box.appendChild(el('div', { class: 'small muted' }, 'Dieser Report hat keine Parameter.'));
+    return;
+  }
+  // Pflichtfelder zuerst
+  for (const p of [...params].sort((a, b) => Number(a.nullable) - Number(b.nullable))) {
+    const lab = el('label', { htmlFor: 'param-' + p.name }, p.label);
+    if (!p.nullable) lab.append(el('span', { class: 'req', title: 'Pflichtfeld' }, '*'));
+    lab.append(' ', el('code', { class: 'muted', style: 'font-weight:400' }, p.name));
+    let input;
+    if (p.enumMembers) {
+      input = el('select', {}, el('option', { value: '' }, ''), ...p.enumMembers.map((m) => el('option', { value: m }, m)));
+    } else {
+      input = el('input', { type: /Edm\.(Decimal|Int|Double)/.test(p.type) ? 'number' : /Edm\.Date$/.test(p.type) ? 'date' : 'text' });
+      if (p.maxLength) input.maxLength = p.maxLength;
+    }
+    input.id = 'param-' + p.name;
+    input.dataset.param = p.name;
+    if (!p.nullable) input.dataset.required = '1';
+    input.addEventListener('input', () => input.closest('.field').classList.remove('missing'));
+    box.appendChild(el('div', { class: 'field' }, lab, input));
+  }
+  restoreParamValues();
+}
+function paramValues() {
+  const v = {};
+  for (const x of document.querySelectorAll('[data-param]')) if (x.value !== '') v[x.dataset.param] = x.value;
+  return v;
+}
+const paramKey = () => 'rd.params.' + S.job.reportId;
+async function rememberParamValues() {
+  await chrome.storage.local.set({ [paramKey()]: paramValues() });
+}
+async function restoreParamValues() {
+  const k = paramKey();
+  const { [k]: v = {} } = await chrome.storage.local.get(k);
+  for (const x of document.querySelectorAll('[data-param]')) if (v[x.dataset.param] !== undefined) x.value = v[x.dataset.param];
+}
+
+$('rk-latest').addEventListener('click', async () => {
+  try {
+    const a = await apiFor(S.job).latestArchiveForReport(S.job.reportId);
+    if (!a) return fillMsg('warn', 'Kein Archiv-Eintrag für diesen Report.');
+    $('opt-rk').value = a.ResultKey;
+    fillMsg();
+  } catch (e) {
+    fillMsg('error', e.message);
+  }
+});
+
+function stepper() {
+  const ul = $('run-steps');
+  ul.innerHTML = '';
+  let cur = null;
+  return {
+    step(text) {
+      if (cur) cur.className = 'done';
+      cur = el('li', { class: 'run' }, text);
+      ul.appendChild(cur);
+    },
+    finish(ok) {
+      if (cur) cur.className = ok ? 'done' : 'fail';
+      cur = null;
+    }
+  };
+}
+function setFillRunning(on) {
+  F.running = on;
+  for (const id of ['run-order', 'run-archive', 'fill-cancel', 'rk-latest', 'p-reload']) $(id).disabled = on;
+  document.querySelectorAll('[data-fill]').forEach((b) => (b.disabled = on));
+}
+
+async function fillFromResult(resultKey, s) {
+  const api = apiFor(S.job);
+  const data = await fetchReportData(api, {
+    resultKey,
+    printLayout: printLayoutFor(S.job),
+    langCode: S.job.langCode || 'en',
+    numberFormatting: prefs.locale || S.job.numberFormatting || 'en-US',
+    withPdf: $('opt-pdf').checked,
+    onStep: (t) => s.step(t)
+  });
+  s.step('Vorschau füllen');
+  const job = { ...S.job, ...data, printJobId: data.printJobId || null, numberFormatting: prefs.locale || S.job.numberFormatting || 'en-US', createdAt: new Date().toISOString() };
+  s.finish(true);
+  if (prefs.data === 'sample') {
+    prefs.data = 'ifs';
+    savePrefs();
+    document.querySelectorAll('[data-data]').forEach((b) => b.classList.toggle('on', b.dataset.data === 'ifs'));
+    syncOptDot();
+  }
+  F.running = false;
+  $('fill-dlg').close();
+  await saveJob(job); // der Designer lädt sich über onJobChange neu
+}
+
+$('run-order').addEventListener('click', async () => {
+  if (!F.meta) return fillMsg('error', 'Parameter konnten nicht gelesen werden; Bestellen ist so nicht möglich.');
+  const missing = Array.from(document.querySelectorAll('[data-param][data-required]')).filter((x) => x.value === '');
+  missing.forEach((x) => x.closest('.field').classList.add('missing'));
+  if (missing.length) return fillMsg('error', 'Bitte die Pflichtfelder ausfüllen: ' + missing.map((x) => x.dataset.param).join(', '));
+  const s = stepper();
+  setFillRunning(true);
+  fillMsg();
+  try {
+    await rememberParamValues();
+    const inst = (await store.listInstances()).find((i) => i.baseUrl === S.job.baseUrl) || {};
+    const api = apiFor(S.job);
+    const { resultKey } = await api.orderReport({
+      projection: F.projection,
+      meta: F.meta,
+      reportId: S.job.reportId,
+      company: inst.company,
+      langCode: S.job.langCode || 'en',
+      values: paramValues(),
+      onStep: (t) => s.step(t)
+    });
+    s.step(`Auf Archiv-Eintrag ${resultKey} warten`);
+    await api.waitForArchive(resultKey);
+    $('opt-rk').value = resultKey;
+    await fillFromResult(resultKey, s);
+  } catch (e) {
+    s.finish(false);
+    fillMsg('error', e.message);
+  } finally {
+    setFillRunning(false);
+  }
+});
+
+$('run-archive').addEventListener('click', async () => {
+  const rk = Number($('opt-rk').value);
+  if (!rk) return fillMsg('error', 'Bitte einen ResultKey eingeben.');
+  const s = stepper();
+  setFillRunning(true);
+  fillMsg();
+  try {
+    s.step(`Archiv-Eintrag ${rk} prüfen`);
+    await apiFor(S.job).waitForArchive(rk);
+    await fillFromResult(rk, s);
+  } catch (e) {
+    s.finish(false);
+    fillMsg('error', e.message);
+  } finally {
+    setFillRunning(false);
+  }
+});
+
 // ---------- Start ----------
+syncOptDot();
 listenForFocus();
 onJobChange((job) => loadAll(job));
 updateEditBar();
 loadJob().then((job) => {
   if (!job) {
-    msg('info', 'Noch kein Report gewählt. Im Side Panel verbinden, Report und Layout wählen und Daten holen.');
+    msg('info', 'Noch kein Report gewählt. Im Side Panel Umgebung, Report und Layout wählen und „Designer öffnen“.');
     return;
   }
   return loadAll(job);

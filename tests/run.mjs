@@ -97,31 +97,63 @@ try {
         const perms = await sp.evaluate(() => window.__permissionRequests);
         if (!perms.some((p) => p.origins.includes('https://ifs.test/*'))) throw new Error('Host-Berechtigung nicht angefragt');
       });
-      await step('Report suchen und wählen; .rdl-Layout wird vorgewählt', async () => {
+      await step('Report suchen und wählen; externes Layout steht oben (gruppiert) und ist vorgewählt', async () => {
         await sp.click('#report-combo input');
         await sp.fill('#report-combo input', 'demo');
         await sp.click('#report-combo .combo-option:has-text("DEMO_INVOICE_REP")');
-        await sp.waitForFunction(() => document.querySelector('#layout-combo input').value === 'DemoInvoiceRep.rdl');
+        await sp.waitForFunction(() => document.querySelector('#layout-combo input').value === 'DemoInvoiceRep.irg');
+        await sp.click('#layout-combo input');
+        const groups = await sp.$$eval('#layout-combo .combo-group', (els) => els.map((e) => e.textContent));
+        if (!/Extern/.test(groups[0] || '') || groups.length !== 2) throw new Error('Gruppen: ' + groups.join(' | '));
+        await sp.screenshot({ path: path.join(OUT, '2b-layout-gruppen.png') });
+        await sp.keyboard.press('Escape');
+        if (!/Vorlage für das Design: DemoInvoiceRep\.rdl/.test(await sp.locator('#report-msg').innerText())) throw new Error('Vorlage-Hinweis fehlt');
+        if (await sp.locator('#param-ParamInvoiceNo').count()) throw new Error('Parameter gehören nicht mehr ins Side Panel');
       });
-      await step('Parameter aus $metadata als Felder', async () => {
-        await sp.waitForSelector('#param-ParamInvoiceNo');
-        const names = await sp.$$eval('[data-param]', (els) => els.map((e) => e.dataset.param));
-        if (names.join() !== 'ParamInvoiceNo,ParamCompany,ParamPrintMode') throw new Error('Parameter: ' + names.join());
-        await sp.fill('#param-ParamInvoiceNo', 'INV-42');
-        await sp.selectOption('#param-ParamPrintMode', 'Copy');
-      });
-      await sp.screenshot({ path: path.join(OUT, '2-report-parameter.png'), fullPage: true });
+      await sp.screenshot({ path: path.join(OUT, '2-report-layout.png'), fullPage: true });
 
       let designer;
-      await step('Report bestellen → Druck NO_PRINTOUT → volles XML → Designer öffnet sich', async () => {
+      const opt = async () => { if (await designer.locator('#opt-panel').isHidden()) await designer.click('#opt-toggle'); };
+      await step('Designer öffnen: direkt die Übersicht mit Beispieldaten', async () => {
         const popup = ctx.waitForEvent('page', { timeout: 30000 });
-        await sp.click('#run-order');
+        await sp.click('#open-designer');
         designer = await popup;
         await designer.setViewportSize({ width: 1600, height: 1000 });
         await designer.waitForSelector('#paper .rd-page', { timeout: 20000 });
-        await designer.waitForFunction(() => document.getElementById('pdf-frame').src.startsWith('blob:'));
+        const src = await designer.locator('#d-source').innerText();
+        if (!/Beispieldaten/.test(src)) throw new Error('Quelle: ' + src);
+        if (!/Vorlage DemoInvoiceRep\.rdl/.test(await designer.locator('#d-sub').innerText())) throw new Error('Untertitel: ' + (await designer.locator('#d-sub').innerText()));
+        if (mock.log.some((l) => /ReportPrintRequest|VirtualOrderReport/.test(l.path))) throw new Error('ohne Klick schon bestellt/gedruckt');
       });
-      await sp.screenshot({ path: path.join(OUT, '3-daten-geholt.png'), fullPage: true });
+      await designer.screenshot({ path: path.join(OUT, '3-designer-beispieldaten.png') });
+      await step('Mit echten Daten füllen: Dialog mit Parametern, Pflichtfeld markiert, NO_PRINTOUT-Hinweis', async () => {
+        await designer.click('#fill-real');
+        await designer.waitForSelector('#param-ParamInvoiceNo');
+        const names = await designer.$$eval('[data-param]', (els) => els.map((e) => e.dataset.param));
+        if (names.join() !== 'ParamInvoiceNo,ParamCompany,ParamPrintMode') throw new Error('Parameter: ' + names.join());
+        if (!(await designer.locator('label[for="param-ParamInvoiceNo"] .req').count())) throw new Error('Pflichtfeld nicht markiert');
+        if (await designer.locator('label[for="param-ParamCompany"] .req').count()) throw new Error('optionales Feld als Pflicht markiert');
+        if (!/NO_PRINTOUT/.test(await designer.locator('#fill-dlg .msg.info').innerText())) throw new Error('Hinweis NO_PRINTOUT fehlt');
+        if (!/DemoInvoiceRep\.rdl/.test(await designer.locator('#fill-print-layout').innerText())) throw new Error('Druck-Layout: ' + (await designer.locator('#fill-print-layout').innerText()));
+        await designer.click('#run-order');
+        await designer.waitForSelector('#param-ParamInvoiceNo >> xpath=.. >> nth=0');
+        if (!(await designer.locator('.field.missing #param-ParamInvoiceNo').count())) throw new Error('fehlendes Pflichtfeld nicht gemeldet');
+        if (mock.log.some((l) => /VirtualOrderReport/.test(l.path))) throw new Error('trotz fehlendem Pflichtfeld bestellt');
+        await designer.fill('#param-ParamInvoiceNo', 'INV-42');
+        await designer.selectOption('#param-ParamPrintMode', 'Copy');
+        await designer.click('[data-fill="rk"]');
+        if (!(await designer.locator('#opt-rk').isVisible())) throw new Error('ResultKey-Feld fehlt');
+        await designer.click('[data-fill="order"]');
+      });
+      await designer.screenshot({ path: path.join(OUT, '3b-echte-daten-dialog.png') });
+      await step('Bestellen → Druck NO_PRINTOUT (mit .rdl-Vorlage, nie extern) → volles XML → Vorschau gefüllt', async () => {
+        await designer.click('#run-order');
+        await designer.waitForFunction(() => !document.getElementById('fill-dlg').open, null, { timeout: 30000 }).catch(async () => { throw new Error('Dialog: ' + (await designer.locator('#fill-dlg').innerText())); });
+        await designer.waitForFunction(() => /ResultKey/.test(document.getElementById('d-sub').textContent), null, { timeout: 20000 });
+        await designer.waitForFunction(() => document.getElementById('pdf-frame').src.startsWith('blob:'), null, { timeout: 20000 });
+        const prints = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).map((l) => JSON.parse(l.body));
+        if (!prints.length || prints.some((b) => b.LayoutName !== 'DemoInvoiceRep.rdl')) throw new Error('Druck-Layout: ' + JSON.stringify(prints.map((b) => b.LayoutName)));
+      });
       await step('IFS-Aufrufe wie erwartet (Firma, Parameter, ETags, nur NO_PRINTOUT)', async () => {
         const s = mock.state;
         if (s.created.GlobalCompanyId !== 'NC LABS' || s.created.ReportId !== 'DEMO_INVOICE_REP' || s.created.ScheduleOption !== 'Daily') throw new Error('POST-Body: ' + JSON.stringify(s.created));
@@ -135,10 +167,10 @@ try {
         const txt = await designer.locator('#paper').innerText();
         for (const s of ['Invoice Number:', 'INV-42', 'Widget', 'Gadget', '1,000.00', '(1,234.50)', 'Page 1 (1)']) if (!txt.includes(s)) throw new Error('fehlt: ' + s);
         const src = await designer.locator('#d-source').innerText();
-        if (!/volles XML/.test(src)) throw new Error('Quelle: ' + src);
+        if (!/mit Beschriftungen/.test(src)) throw new Error('Quelle: ' + src);
       });
       await step('Designer: Element anklicken zeigt den JSON-Ausdruck (aus XPath umgesetzt)', async () => {
-        await designer.check('#ed-pro'); // Ausdrücke sind nur im Profi-Modus sichtbar
+        await opt(); await designer.check('#ed-pro'); // Ausdrücke sind nur im Profi-Modus sichtbar
         await designer.click('#paper .rd-text:has-text("INV-42")');
         await designer.waitForSelector('#inspect .props');
         const v = await designer.locator('#inspect textarea').last().inputValue().catch(() => '');
@@ -365,7 +397,7 @@ try {
         await designer.fill('#fields-filter', '');
       });
       await step('Ohne Profi-Modus: Felder in Klartext, Feld wählen per Suche, „Sichtbar nur wenn …“', async () => {
-        await designer.uncheck('#ed-pro');
+        await opt(); await designer.uncheck('#ed-pro');
         await designer.click('.tabs [data-tab="fields"]');
         await designer.fill('#fields-filter', '');
         const ftxt = await designer.locator('#fields').innerText();
@@ -392,7 +424,7 @@ try {
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2, null, { timeout: 5000 });
         await designer.screenshot({ path: path.join(OUT, '13-ohne-profi-modus.png') });
         await designer.click('#ed-delete');
-        await designer.check('#ed-pro');
+        await opt(); await designer.check('#ed-pro');
       });
       await step('Direkt auf der Seite: Doppelklick tippt Text, Mini-Leiste macht fett und größer', async () => {
         await designer.click('#ed-add-text');
@@ -450,20 +482,23 @@ try {
           const keys = await designer.evaluate(() => Object.keys(localStorage).filter((k) => /rd\.work/.test(k)).map((k) => k + ' ' + (localStorage.getItem(k).includes('Nr. ') ? 'MIT' : 'OHNE') + ' ' + localStorage.getItem(k).length));
           throw new Error('nach Neuladen: ' + JSON.stringify(keys) + (await designer.locator('#d-msg').innerText()) + ' | ' + errors.join(' / ') + ' | ' + (await designer.locator('#paper').innerText()).slice(0, 200));
         });
-        await designer.click('[data-src="rdl"]');
+        await opt(); await designer.click('[data-src="rdl"]');
         await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Nr. INV-42'));
         await designer.click('#paper .rd-text:has-text("INV-42")');
         const t = await designer.locator('#inspect').innerText();
         if (!t.includes('/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO')) throw new Error('Inspektor: ' + t);
-        await designer.click('[data-src="design"]');
+        await opt(); await designer.click('[data-src="design"]');
         await designer.click('.tabs [data-tab="inspect"]');
       });
       await step('Designer: Logo aus IFS „Report Images“ statt Platzhalter', async () => {
         await designer.waitForFunction(() => { const i = document.querySelector('#paper img.rd-img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 });
       });
       await designer.screenshot({ path: path.join(OUT, '4-designer-demo.png') });
+      await opt();
+      await designer.screenshot({ path: path.join(OUT, '4b-vorschau-optionen.png') });
+      await designer.click('#opt-toggle');
       await step('Designer: „Nur Beispiel“ füllt aus dem Schema, echte Beschriftungen bleiben (gemerkt)', async () => {
-        await designer.click('[data-data="sample"]');
+        await opt(); await designer.click('[data-data="sample"]');
         await designer.waitForFunction(() => document.querySelectorAll('#paper tbody tr.rd-repeat').length === 3);
         const pill = await designer.locator('#lbl-state').innerText();
         if (!/echt \(en\)/.test(pill)) throw new Error('Beschriftungen: ' + pill);
@@ -471,28 +506,28 @@ try {
       });
       await step('Beschriftungen: fehlen sie (andere Sprache), holt der Designer sie selbst (NO_PRINTOUT); auch das Original-.rdl zeigt sie', async () => {
         const before = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).length;
-        await designer.fill('#t-lang', 'de');
-        await designer.press('#t-lang', 'Enter');
+        await opt(); await designer.fill('#t-lang', 'de');
+        await opt(); await designer.press('#t-lang', 'Enter');
         await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (de)', null, { timeout: 15000 }).catch(async (e) => { throw new Error((await designer.locator('#d-msg').innerText()) + ' | ' + (await designer.locator('#lbl-state').innerText()) + ' | ' + mock.log.slice(-5).map((l) => l.method + ' ' + l.path).join(' ; ')); });
         const prints = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).map((l) => JSON.parse(l.body));
         if (prints.length !== before + 1 || prints[prints.length - 1].LanguageCode !== 'de' || prints[prints.length - 1].LogicalPrinter !== 'No Printout') throw new Error('Druck: ' + JSON.stringify(prints.slice(-1)));
         if (await designer.locator('#paper .rd-ph').count()) throw new Error('Platzhalter-Markierung bleibt');
         // Original .rdl: liest per XPath aus dem XML – dort müssen die echten Texte stehen
-        await designer.click('[data-src="rdl"]');
+        await opt(); await designer.click('[data-src="rdl"]');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Invoice Number:'), null, { timeout: 5000 }).catch(async () => { throw new Error('Original .rdl ohne echte Beschriftung: ' + (await designer.locator('#paper').innerText()).slice(0, 200)); });
-        await designer.click('[data-src="design"]');
+        await opt(); await designer.click('[data-src="design"]');
         // Knopf holt erneut (z. B. nach Änderungen in IFS)
-        await designer.click('#lbl-fetch');
+        await opt(); await designer.click('#lbl-fetch');
         await designer.waitForFunction(() => !document.getElementById('lbl-fetch').disabled, null, { timeout: 15000 });
-        await designer.fill('#t-lang', 'en');
-        await designer.press('#t-lang', 'Enter');
+        await opt(); await designer.fill('#t-lang', 'en');
+        await opt(); await designer.press('#t-lang', 'Enter');
         await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (en)');
       });
       await step('Designer: „Ausgeblendete zeigen“ markiert bedingte Elemente', async () => {
-        await designer.click('[data-data="ifs"]');
-        await designer.click('[data-cond="show"]');
+        await opt(); await designer.click('[data-data="ifs"]');
+        await opt(); await designer.click('[data-cond="show"]');
         await designer.waitForSelector('#paper .rd-hidden:has-text("Hidden note")');
-        await designer.click('[data-cond="apply"]');
+        await opt(); await designer.click('[data-cond="apply"]');
       });
 
       if (mock.hasSamples) {
@@ -501,12 +536,16 @@ try {
           await sp.fill('#report-combo input', 'CUSTOMER');
           await sp.click('#report-combo .combo-option:has-text("CUSTOMER_ORDER_CONF_REP")');
           await sp.waitForFunction(() => /\.rdl$/.test(document.querySelector('#layout-combo input').value));
-          await sp.fill('#opt-rk', '388');
-          await sp.click('#run-archive');
+          await sp.click('#open-designer');
+          await designer.waitForFunction(() => /CUSTOMER_ORDER_CONF_REP/.test(document.getElementById('d-title').textContent), null, { timeout: 15000 });
+          await designer.click('#fill-real');
+          await designer.click('[data-fill="rk"]');
+          await designer.fill('#opt-rk', '388');
+          await designer.click('#run-archive');
           await designer.waitForFunction(() => /ResultKey 388/.test(document.getElementById('d-sub').textContent), null, { timeout: 30000 });
           await designer.waitForFunction(() => document.querySelector('#paper').innerText.includes('DHL Logistics'), null, { timeout: 20000 });
           const src = await designer.locator('#d-source').innerText();
-          if (!/Daten-XML/.test(src)) throw new Error('Quelle: ' + src);
+          if (!/ohne Beschriftungen/.test(src)) throw new Error('Quelle: ' + src);
           await designer.waitForFunction(() => { const i = document.querySelector('#paper .rd-head img.rd-img'); return i && i.naturalWidth > 0; }, null, { timeout: 10000 }).catch(async (e) => {
             const info = await designer.$$eval('#paper .rd-graphic', (ns) => ns.slice(0, 3).map((n) => n.dataset.imgCandidates + ' ' + n.className + ' ' + n.innerHTML.slice(0, 80)));
             throw new Error('Logo fehlt: ' + info.join(' | ') + ' unknown=' + mock.state.unknown.join(','));
@@ -515,7 +554,7 @@ try {
         });
         await designer.waitForTimeout(800);
         await designer.screenshot({ path: path.join(OUT, '5-designer-ifs-layout.png') });
-        await designer.click('[data-data="mixed"]');
+        await opt(); await designer.click('[data-data="mixed"]');
         await designer.waitForTimeout(500);
         await designer.screenshot({ path: path.join(OUT, '6-designer-ifs-layout-beispielzeilen.png') });
         await step('Echtes IFS-Layout: Connector-HTML ist CSS-2-konform und enthält die Werte', async () => {

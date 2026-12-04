@@ -1,5 +1,5 @@
 // Durchsuchbare Auswahl. Quelle ist entweder eine feste Liste oder eine async Suchfunktion.
-// items: [{ value, label, sub? }]
+// items: [{ value, label, sub?, group? }] – mit group erscheinen Zwischenüberschriften
 export function createCombobox(host, { placeholder = 'Suchen …', search, items = [], onSelect, debounceMs = 250, emptyText = 'Keine Treffer' } = {}) {
   host.classList.add('combo');
   host.innerHTML = '';
@@ -34,7 +34,15 @@ export function createCombobox(host, { placeholder = 'Suchen …', search, items
       li.textContent = info;
       list.appendChild(li);
     }
+    let group = null;
     current.forEach((it, idx) => {
+      if (it.group && it.group !== group) {
+        group = it.group;
+        const gh = document.createElement('li');
+        gh.className = 'combo-group';
+        gh.textContent = group;
+        list.appendChild(gh);
+      }
       const li = document.createElement('li');
       li.className = 'combo-option' + (idx === active ? ' is-active' : '') + (selected && selected.value === it.value ? ' is-selected' : '');
       li.setAttribute('role', 'option');

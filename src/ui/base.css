@@ -113,6 +113,8 @@ button.danger { background: var(--red); border-color: var(--red); }
 .combo-option .sub { font-size: 11px; color: var(--ink-muted); }
 .combo-option:hover, .combo-option.is-active { background: var(--accent-faint); }
 .combo-option.is-selected { font-weight: 600; }
+.combo-group { padding: 8px 9px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-muted); }
+.combo-group:first-child { padding-top: 4px; }
 .combo-empty { padding: 6px 9px; color: var(--ink-muted); }
 /* <select> mit Sofort-Filter: das Original bleibt unsichtbar im DOM (Wertquelle) */
 select.rd-native { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0; pointer-events: none; padding: 0 !important; border: 0 !important; margin: 0 !important; }
