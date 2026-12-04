@@ -10,62 +10,177 @@
 </head>
 <body>
   <header class="app-head">
-    <div class="logo">R</div>
+    <img class="logo" src="../../icons/icon.svg" alt="">
     <div class="grow">
       <h1 id="d-title">Report Designer</h1>
       <div class="small muted" id="d-sub">Noch kein Report gewählt. Im Side Panel Report und Layout wählen.</div>
     </div>
     <span id="d-source" class="pill">–</span>
+    <button class="secondary" id="flow-open" disabled title="Design in Novacura Flow veröffentlichen, als externes Layout kopieren oder aus Flow laden">Flow erstellen/updaten</button>
+    <button id="fill-real" disabled title="Report in IFS bestellen (oder Archiv-Eintrag laden) und die Vorschau mit echten Daten füllen. Gedruckt wird nur auf NO_PRINTOUT.">Mit echten Daten füllen</button>
   </header>
 
   <div class="toolbar" id="toolbar">
-    <div class="seg" role="radiogroup" aria-label="Quelle">
-      <button data-src="design" class="on" title="Design-JSON: bearbeitbar, daraus entsteht das HTML für den Connector">Design (bearbeiten)</button>
-      <button data-src="rdl" title="Original-Layout (.rdl) direkt dargestellt, nur zum Vergleich">Original .rdl</button>
+    <div class="tb-group" id="edit-bar" aria-label="Bearbeiten">
+      <button class="tb" id="ed-undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
+      <button class="tb" id="ed-redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button>
+      <span class="sep"></span>
+      <button class="tb" id="ed-add-text" title="Festen Text hinzufügen">+ Text</button>
+      <button class="tb" id="ed-add-field" title="Datenfeld hinzufügen, danach im Tab „Felder“ ein Feld wählen">+ Feld</button>
+      <button class="tb" id="ed-add-line" title="Linie hinzufügen">+ Linie</button>
+      <span class="sep"></span>
+      <button class="tb" id="ed-parent" title="Übergeordnetes Element wählen" aria-label="Übergeordnet">⤒</button>
+      <button class="tb" id="ed-fmt" title="Format übertragen: übernimmt Schrift, Ausrichtung, Rahmen, Zahlenformat und Größe des gewählten Elements. Danach Elemente anklicken oder Felder hineinziehen. Esc beendet. Auch per Rechtsklick auf ein Element." aria-label="Format übertragen">🖌</button>
+      <button class="tb tb-del" id="ed-delete" title="Gewähltes Element löschen (Entf)" aria-label="Löschen">🗑</button>
     </div>
-    <div class="seg" role="radiogroup" aria-label="Daten">
-      <button data-data="ifs" class="on" title="Daten so, wie IFS sie liefert">IFS-Daten</button>
-      <button data-data="mixed" title="IFS-Daten, leere Listen mit Beispielzeilen aus dem Schema gefüllt">+ Beispielzeilen</button>
-      <button data-data="sample" title="Nur Beispieldaten aus dem Schema (.xsd)">Nur Beispiel</button>
-    </div>
-    <label class="tb-field">Zeilen <input type="number" id="t-rows" min="1" max="20" value="3"></label>
-    <div class="seg" role="radiogroup" aria-label="Bedingungen">
-      <button data-cond="apply" class="on" title="Bedingte Sichtbarkeit wie in IFS">Bedingungen anwenden</button>
-      <button data-cond="show" title="Ausgeblendete Elemente schraffiert zeigen">Ausgeblendete zeigen</button>
-    </div>
-    <div class="seg" role="radiogroup" aria-label="Seite">
-      <button data-page="first" class="on">Erste Seite</button>
-      <button data-page="repeating">Folgeseite</button>
-    </div>
-    <label class="tb-field">Format <input type="text" id="t-locale" value="en-US" list="locales" size="6"></label>
-    <span class="tb-field" title="Beschriftungen (Report-Texte) in dieser Sprache">Beschriftungen <span id="lbl-state" class="pill">–</span> <input type="text" id="t-lang" size="3" maxlength="5" placeholder="en"> <button class="secondary small-btn" id="lbl-fetch" title="Echte Beschriftungen aus IFS holen (Druck auf NO_PRINTOUT, dann volles XML). Werden je Report und Sprache gespeichert.">Aus IFS holen</button></span>
-    <datalist id="locales"><option>en-US</option><option>en-GB</option><option>de-DE</option><option>sv-SE</option></datalist>
+    <span class="small muted" id="ed-status"></span>
     <span class="grow"></span>
+    <div class="tb-pop">
+      <button class="tb" id="opt-toggle" aria-expanded="false" aria-controls="opt-panel" title="Daten, Seite, Beschriftungen, Hilfen">Vorschau-Optionen <span class="caret">▾</span><span class="dot" id="opt-dot" hidden></span></button>
+      <div class="pop-panel" id="opt-panel" hidden>
+        <div class="opt-row"><span class="opt-l">Quelle</span>
+          <div class="seg" role="radiogroup" aria-label="Quelle">
+            <button data-src="design" class="on" title="Design-JSON: bearbeitbar, daraus entsteht das HTML für den Connector">Design</button>
+            <button data-src="rdl" title="Original-Layout (.rdl) direkt dargestellt, nur zum Vergleich">Original .rdl</button>
+          </div></div>
+        <div class="opt-row"><span class="opt-l">Daten</span>
+          <div class="seg" role="radiogroup" aria-label="Daten">
+            <button data-data="ifs" class="on" title="Daten so, wie IFS sie liefert">IFS-Daten</button>
+            <button data-data="mixed" title="IFS-Daten, leere Listen mit Beispielzeilen aus dem Schema gefüllt">+ Beispielzeilen</button>
+            <button data-data="sample" title="Nur Beispieldaten aus dem Schema (.xsd)">Nur Beispiel</button>
+          </div></div>
+        <div class="opt-row"><span class="opt-l">Beispielzeilen</span><input type="number" id="t-rows" min="1" max="20" value="3"></div>
+        <div class="opt-row"><span class="opt-l">Seite</span>
+          <div class="seg" role="radiogroup" aria-label="Seite">
+            <button data-page="first" class="on">Erste Seite</button>
+            <button data-page="repeating">Folgeseite</button>
+          </div></div>
+        <div class="opt-row"><span class="opt-l">Bedingungen</span>
+          <div class="seg" role="radiogroup" aria-label="Bedingungen">
+            <button data-cond="apply" class="on" title="Bedingte Sichtbarkeit wie in IFS">Anwenden</button>
+            <button data-cond="show" title="Ausgeblendete Elemente schraffiert zeigen">Ausgeblendete zeigen</button>
+          </div></div>
+        <div class="opt-row"><span class="opt-l">Zahlenformat</span><input type="text" id="t-locale" value="en-US" list="locales"></div>
+        <div class="opt-row" title="Beschriftungen (Report-Texte) in dieser Sprache"><span class="opt-l">Beschriftungen</span>
+          <span class="opt-inline"><input type="text" id="t-lang" maxlength="5" placeholder="en"> <span id="lbl-state" class="pill">–</span>
+          <button class="tb" id="lbl-fetch" title="Echte Beschriftungen aus IFS holen (Druck auf NO_PRINTOUT, dann volles XML). Werden je Report und Sprache gespeichert.">Aus IFS holen</button></span></div>
+        <div class="opt-row" title="Schema (.xsd) und Layout neu aus IFS lesen, z. B. nach einer Änderung der Datenquelle in IFS. Das Design (Arbeitskopie) bleibt."><span class="opt-l">Datenquelle</span>
+          <span class="opt-inline"><button class="tb" id="src-reload">Neu aus IFS laden</button></span></div>
+        <div class="opt-sep"></div>
+        <label class="check" title="Beim Ziehen und Ablegen an Kanten, Mitten und gleichen Abständen einrasten und Hilfslinien zeigen (Alt hält das Einrasten kurz aus)."><input type="checkbox" id="ed-guides"> Ausrichtungslinien</label>
+        <label class="check" title="Beim Einfügen rücken die Elemente darunter (bzw. rechts daneben) automatisch weiter, statt überdeckt zu werden. Bereich wächst bei Bedarf. Rückgängig mit Strg+Z."><input type="checkbox" id="ed-auto"> Automatisch anordnen</label>
+        <label class="check" title="Zeigt technische Feldnamen und Ausdrücke (für Fortgeschrittene)."><input type="checkbox" id="ed-pro"> Profi-Modus</label>
+      </div>
+    </div>
+    <datalist id="locales"><option>en-US</option><option>en-GB</option><option>de-DE</option><option>sv-SE</option></datalist>
+    <span class="sep"></span>
     <div class="seg" role="radiogroup" aria-label="Ansicht">
       <button data-view="both" class="on">Nebeneinander</button>
       <button data-view="html">HTML</button>
       <button data-view="pdf">PDF</button>
     </div>
-    <label class="tb-field">Zoom <input type="range" id="t-zoom" min="40" max="150" value="80"></label>
+    <label class="tb-field" title="Zoom"><span aria-hidden="true">🔍</span><input type="range" id="t-zoom" min="40" max="150" value="80" aria-label="Zoom"></label>
   </div>
 
-  <div class="toolbar edit-bar" id="edit-bar">
-    <button class="secondary" id="ed-undo" title="Rückgängig (Strg+Z)">↶ Rückgängig</button>
-    <button class="secondary" id="ed-redo" title="Wiederholen (Strg+Y)">↷ Wiederholen</button>
-    <span class="sep"></span>
-    <button class="secondary" id="ed-add-text" title="Festen Text hinzufügen">+ Text</button>
-    <button class="secondary" id="ed-add-field" title="Datenfeld hinzufügen, danach im Tab „Felder“ ein Feld wählen">+ Feld</button>
-    <button class="secondary" id="ed-add-line" title="Linie hinzufügen">+ Linie</button>
-    <button class="secondary" id="ed-parent" title="Übergeordnetes Element wählen">⤒ Übergeordnet</button>
-    <button class="danger" id="ed-delete" title="Gewähltes Element löschen (Entf)">Löschen</button>
-    <span class="sep"></span>
-    <button class="secondary" id="ed-fmt" title="Format übertragen: übernimmt Schrift, Ausrichtung, Rahmen, Zahlenformat und Größe des gewählten Elements. Danach Elemente anklicken oder Felder hineinziehen. Esc beendet. Auch per Rechtsklick auf ein Element.">🖌 Format übertragen</button>
-    <label class="check tgl" title="Beim Ziehen und Ablegen an Kanten, Mitten und gleichen Abständen einrasten und Hilfslinien zeigen (Alt hält das Einrasten kurz aus)."><input type="checkbox" id="ed-guides"> Ausrichtungslinien</label>
-    <label class="check tgl" title="Beim Einfügen rücken die Elemente darunter (bzw. rechts daneben) automatisch weiter, statt überdeckt zu werden. Bereich wächst bei Bedarf. Rückgängig mit Strg+Z."><input type="checkbox" id="ed-auto"> Automatisch anordnen</label>
-    <label class="check tgl" title="Zeigt technische Feldnamen und Ausdrücke (für Fortgeschrittene)."><input type="checkbox" id="ed-pro"> Profi-Modus</label>
-    <span class="grow"></span>
-    <span class="small muted" id="ed-status"></span>
-  </div>
+  <dialog id="flow-dlg" class="dlg">
+    <form method="dialog" class="dlg-head"><h2>Novacura Flow</h2><button class="tb" value="cancel" aria-label="Schließen">✕</button></form>
+    <div class="dlg-body">
+      <div id="flow-conn" class="small muted"></div>
+      <div class="seg wide" role="radiogroup" aria-label="Aktion">
+        <button data-fl="pub" class="on">Veröffentlichen</button>
+        <button data-fl="copy">Als externes Layout kopieren</button>
+        <button data-fl="from">Aus Flow laden</button>
+      </div>
+      <div data-fl-body="pub">
+        <p class="small muted" style="margin:0 0 8px">Erzeugt aus dem Design hier FlowScript und schreibt es in das Modul „RdReports“ im gewählten Package. Andere Reports bleiben erhalten, der Laufzeit-Flow ändert sich nicht.</p>
+        <div class="grid2">
+          <div class="field"><label for="pub-layout">Gateway-Layout <span class="info-tip" tabindex="0"><span class="tip">Name des externen Layouts in IFS (layoutName im Gateway-Aufruf). Leer = dieses Design gilt für alle externen Layouts des Reports.</span></span></label><input id="pub-layout" type="text" placeholder="leer = alle"></div>
+          <div class="field"><label for="pub-paging">Seiten <span class="info-tip" tabindex="0"><span class="tip">Seitenumbruch durch Flow: jede Seite bekommt Kopf und Fuß und „Seite n von N“; die Hauptliste wird nach Zeilen je Seite geteilt. Zeilen je Seite leer = aus den Höhen im Design geschätzt.</span></span></label><select id="pub-paging"><option value="flow">Seitenumbruch durch Flow</option><option value="off">Eine Seite (Kopf oben, Fuß am Ende)</option></select></div>
+          <div class="field"><label>Zeilen je Seite (erste / weitere)</label><div class="grid2"><input id="pub-rows1" type="number" min="1" placeholder="auto"><input id="pub-rows2" type="number" min="1" placeholder="auto"></div></div>
+        </div>
+        <div class="actions" style="margin-top:8px"><button class="secondary" id="pub-code" type="button">Code ansehen</button><button id="pub-go" type="button">In Flow veröffentlichen</button></div>
+        <div id="pub-msg"></div>
+        <pre class="code" id="pub-pre" hidden></pre>
+      </div>
+      <div data-fl-body="copy" hidden>
+        <p class="small muted" style="margin:0 0 8px">Legt in IFS ein neues, leeres Layout vom Typ „External Reports Gateway“ an (bestehende Layouts werden nie überschrieben), übernimmt das Design hier dafür und veröffentlicht es sofort in Flow. Danach arbeitest du im Designer am neuen Layout weiter.</p>
+        <div class="grid2">
+          <div class="field"><label for="pub-copy-name">Name des neuen Layouts <span class="info-tip" tabindex="0"><span class="tip">IFS verlangt für External-Reports-Gateway-Layouts laut Doku die Endung .irg.</span></span></label><input id="pub-copy-name" type="text" placeholder="z. B. CustomerOrderConfRepFlow.irg"></div>
+          <div class="field"><label for="pub-copy-title">Titel in IFS</label><input id="pub-copy-title" type="text" placeholder="leer = Name ohne Endung"></div>
+        </div>
+        <div class="actions" style="margin-top:8px"><button id="pub-copy" type="button">Kopieren (IFS + Flow)</button></div>
+        <div id="pub-copy-msg"></div>
+      </div>
+      <div data-fl-body="from" hidden>
+        <p class="small muted" style="margin:0 0 8px">Holt ein veröffentlichtes Design aus dem Modul RdReports zurück, speichert es als benanntes Design („Flow: …“) und lädt es in den Editor. Lokale Designs werden nicht überschrieben.</p>
+        <div class="field"><label for="pub-from">Veröffentlichtes Design</label><select id="pub-from"></select></div>
+        <div class="actions" style="margin-top:8px"><button class="secondary" id="pub-from-list" type="button">Liste aus Flow holen</button><button id="pub-from-load" type="button">Laden</button></div>
+        <div id="pub-from-msg"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="fill-dlg" class="dlg">
+    <form method="dialog" class="dlg-head"><h2>Mit echten Daten füllen</h2><button class="tb" value="cancel" aria-label="Schließen">✕</button></form>
+    <div class="dlg-body">
+      <div class="msg info small">Gedruckt wird nur auf den Dummy-Drucker <code>NO_PRINTOUT</code> („No Printout“), nie auf einen echten Drucker. Erst dieser Druck liefert Beschriftungen und das IFS-PDF.</div>
+      <div class="seg wide" role="radiogroup" aria-label="Datenquelle">
+        <button data-fill="order" class="on">Neu bestellen</button>
+        <button data-fill="rk">Vorhandener ResultKey</button>
+      </div>
+      <div data-fill-body="order">
+        <div class="small muted" id="fill-req-hint">Pflichtfelder sind mit <span class="req">*</span> markiert.</div>
+        <div id="params-box" class="params"></div>
+        <details class="small">
+          <summary class="muted">Projection</summary>
+          <div class="row" style="margin-top:6px">
+            <div class="field"><label for="p-projection">Name der Report-Projection</label><input id="p-projection" type="text"></div>
+            <button class="secondary" id="p-reload" type="button">Neu laden</button>
+          </div>
+        </details>
+      </div>
+      <div data-fill-body="rk" hidden>
+        <div class="row">
+          <div class="field"><label for="opt-rk">ResultKey <span class="info-tip" tabindex="0"><span class="tip">Statt neu zu bestellen: einen vorhandenen Eintrag aus dem Report-Archiv verwenden.</span></span></label>
+            <input id="opt-rk" type="number" min="1" placeholder="z. B. 388"></div>
+          <button class="secondary" id="rk-latest" type="button" title="Neuesten Archiv-Eintrag dieses Reports eintragen">Neuesten nehmen</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="opt-pdf" checked>
+        <span>IFS-PDF und Beschriftungen holen (Druck auf <code>NO_PRINTOUT</code>)</span></label>
+      <div class="small muted" id="fill-print-layout"></div>
+      <ul class="steps" id="run-steps"></ul>
+      <div id="run-msg"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="secondary" id="fill-cancel" type="button">Abbrechen</button>
+      <button id="run-order" type="button">Bestellen &amp; füllen</button>
+      <button id="run-archive" type="button" hidden>Laden &amp; füllen</button>
+    </div>
+  </dialog>
+
+
+  <dialog id="extra-dlg" class="dlg">
+    <form method="dialog" class="dlg-head"><h2>Zusatzfelder</h2><button class="tb" value="cancel" aria-label="Schließen">✕</button></form>
+    <div class="dlg-body">
+      <div class="msg info small">Für Daten, die IFS im Report-XML nicht liefert. Im Designer zeigt das Feld seinen Platzhalter. In Flow liefert der Schritt „Zusatzfelder zuordnen“ je Zeile Feld, Schlüssel und Platzhalter; dort wird der echte Wert zugeordnet.</div>
+      <div id="extra-list"></div>
+      <h3 id="x-title">Neues Zusatzfeld</h3>
+      <div class="row">
+        <div class="field"><label for="x-name">Name <span class="req">*</span></label><input id="x-name" type="text" placeholder="z. B. C_DELIVERY_NOTE" autocomplete="off"></div>
+        <div class="field"><label>Ebene <span class="req">*</span></label><div id="x-level"></div></div>
+      </div>
+      <div class="field"><label>Schlüssel der Ebene <span class="info-tip" tabindex="0"><span class="tip">Felder, die eine Zeile eindeutig machen (z. B. Auftrag, Zeile, Release). Sie werden in Flow mitgegeben, damit der Wert der richtigen Zeile zugeordnet wird.</span></span></label>
+        <input id="x-keys-filter" type="text" placeholder="Feld suchen …" autocomplete="off">
+        <div id="x-keys" class="x-keys"></div></div>
+      <div class="field"><label for="x-ph">Platzhalter</label><input id="x-ph" type="text" placeholder="z. B. [Lieferhinweis]"></div>
+      <div id="x-msg"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="secondary" id="x-new" type="button">Neues Feld</button>
+      <button id="x-save" type="button">Übernehmen</button>
+    </div>
+  </dialog>
 
   <div id="d-msg" class="d-msg"></div>
 
@@ -76,7 +191,7 @@
     </section>
     <section class="pane" id="pane-pdf">
       <div class="pane-head"><h2>IFS-PDF</h2><span class="small muted" id="pdf-info"></span><a id="pdf-open" class="small" target="_blank" hidden>in neuem Tab</a></div>
-      <div class="pane-body"><iframe id="pdf-frame" title="PDF aus IFS"></iframe><div id="pdf-empty" class="empty">Kein PDF. Im Side Panel „IFS-PDF holen“ anhaken und Daten holen.</div></div>
+      <div class="pane-body"><iframe id="pdf-frame" title="PDF aus IFS"></iframe><div id="pdf-empty" class="empty">Kein IFS-PDF. Oben „Mit echten Daten füllen“ holt es.</div></div>
     </section>
     <aside class="pane side" id="pane-side">
       <nav class="tabs">
@@ -89,7 +204,7 @@
       </nav>
       <div class="tab-body" data-tab-body="inspect"><div id="inspect" class="small muted">Ein Element in der Vorschau anklicken: Datenbindung (XPath), Wert, Bedingung und Eigenschaften erscheinen hier.</div></div>
       <div class="tab-body" data-tab-body="notes" hidden><div id="notes"></div></div>
-      <div class="tab-body" data-tab-body="fields" hidden><input type="text" id="fields-filter" placeholder="Feld suchen (Name, Wert) …"><div id="fields"></div></div>
+      <div class="tab-body" data-tab-body="fields" hidden><div class="row fields-top"><input type="text" id="fields-filter" placeholder="Feld suchen (Name, Wert) …"><button type="button" id="extra-open" class="secondary mini" title="Felder anlegen, die IFS im Report-XML nicht liefert (Platzhalter bis zur Zuordnung in Flow)">+ Zusatzfeld</button></div><div id="fields"></div></div>
       <div class="tab-body" data-tab-body="data" hidden>
         <div class="seg small" role="radiogroup" aria-label="Datenansicht"><button data-dview="json" class="on">JSON</button><button data-dview="xml">XML (IFS)</button></div>
         <span class="small muted" id="xml-info"></span>

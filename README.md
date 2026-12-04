@@ -29,11 +29,16 @@ ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/ar
 
 1. `chrome://extensions` → Entwicklermodus → „Entpackte Erweiterung laden“ → diesen Ordner wählen. Icon klicken öffnet das Side Panel.
 2. **IAM-Client in IFS anlegen** (einmalig, Admin): IAM Client mit Client Credentials (Service-Account) und einem Service-Benutzer, dessen Permission Sets diese Projections erlauben: `ReportDefinitionsHandling`, `ReportArchive`, `PrintDialog`, `ReportImagesHandling` und die Report-Projections, die du ansehen willst (z. B. `CustomerOrderConfRep`), plus das Recht, die Reports zu bestellen.
-3. Side Panel, Karte 1: Master-Passwort festlegen, IFS-Adresse eintragen, „Erkennen“ füllt den Realm, Client-ID und Secret eintragen. Gespeichert wird erst, wenn ein Token-Abruf klappt. Das Secret liegt nur verschlüsselt im Browser.
-4. Karte 2: Report suchen, Layout wählen (.rdl wird vorgewählt).
-5. Karte 3: Die Parameter des Reports erscheinen als Felder (aus dem `$metadata` der Report-Projection).
-6. Karte 4: „Report bestellen“ (oder einen vorhandenen ResultKey laden, oder „Nur Beispieldaten“). Mit dem Haken „IFS-PDF“ wird auf `NO_PRINTOUT` gedruckt: das liefert das IFS-PDF und das volle XML mit Beschriftungen.
-7. Der Designer-Tab zeigt das Layout als HTML neben dem IFS-PDF. Element anklicken zeigt XPath, Wert, Bedingung. Umschalter: IFS-Daten / + Beispielzeilen (leere Listen aus dem Schema füllen) / Nur Beispiel, Bedingungen anwenden oder Ausgeblendete zeigen, erste Seite / Folgeseite, Zahlenformat.
+3. Side Panel, Karte 1 „Umgebung“: Master-Passwort festlegen, IFS-Adresse eintragen, „Erkennen“ füllt den Realm, Client-ID und Secret eintragen. Gespeichert wird erst, wenn ein Token-Abruf klappt. Das Secret liegt nur verschlüsselt im Browser. Mehrere Umgebungen: „Neue Umgebung“, Wechsel über die Auswahl.
+4. Karte 2: Report suchen, Layout wählen. Externe Layouts (Gateway) stehen oben, die Liste ist nach Typ gruppiert. Als Vorlage dient das .rdl-Layout des Reports.
+5. „Designer öffnen“: der Designer startet sofort mit Beispieldaten aus dem Schema.
+6. Im Designer „Mit echten Daten füllen“: Dialog mit den Parametern aus dem `$metadata` der Report-Projection (Pflichtfelder mit *), oder einen vorhandenen ResultKey laden. Gedruckt wird nur auf `NO_PRINTOUT`, und zwar mit dem .rdl-Layout, nie mit einem externen Layout. Das liefert das IFS-PDF und das volle XML mit Beschriftungen.
+6b. Im Designer „Flow erstellen/updaten“: Design in Novacura Flow veröffentlichen (Modul RdReports), als neues externes Layout in IFS kopieren (sofort veröffentlicht, danach arbeitet der Designer am neuen Layout) oder ein veröffentlichtes Design aus Flow laden. Anmeldung und Package wählst du auf der Flow-Seite (Side Panel, Karte 3).
+6c. Strg+C / Strg+X / Strg+V kopieren, ausschneiden und einfügen Elemente (auch zwischen Reports, Rechtsklick-Menü). Strg+Z macht rückgängig.
+6d. Zusatzfelder (Tab „Felder“ → „+ Zusatzfeld“): Daten, die IFS im Report-XML nicht liefert. Name, Ebene (Kopf oder eine Liste, z. B. Auftragszeilen), Schlüssel der Ebene und Platzhalter festlegen; das Feld lässt sich wie jedes andere binden. In Flow liefert der Schritt „Zusatzfelder zuordnen“ (`RdReports.extraKeys`) je Zeile `{ field, key, value }`, z. B. `key = "ORDER_NO=1;LINE_NO=2"`; dort wird `value` zugeordnet und an `RdReports.renderWith(..., language, images, extra)` übergeben. Ohne Zuordnung erscheint der Platzhalter. `RdReports.render` bleibt unverändert.
+6e. Übersetzungen fester Texte (Tab „Element“): Sprachcode per Suche wählen und Text eintragen. Im PDF gilt die Sprache des Reports (Gateway-Parameter `language`), in der Vorschau die Sprache unter „Vorschau-Optionen“.
+6f. Datenquelle in IFS geändert: „Vorschau-Optionen → Datenquelle: Neu aus IFS laden“ liest Schema und Layout neu; das Design bleibt.
+7. Der Designer-Tab zeigt das Layout als HTML neben dem IFS-PDF. Element anklicken zeigt XPath, Wert, Bedingung. Unter „Vorschau-Optionen“: IFS-Daten / + Beispielzeilen (leere Listen aus dem Schema füllen) / Nur Beispiel, Bedingungen anwenden oder Ausgeblendete zeigen, erste Seite / Folgeseite, Zahlenformat.
 
 Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Logos aus IFS „Report Logos/Images“, Bilder aus der Media Library nur als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.
 

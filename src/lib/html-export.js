@@ -198,10 +198,10 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  * Design + Daten → { html, css, options, warnings, lint }.
  * images: Map Bildname (klein) → data:-URL.
  */
-export function exportConnect(design, data, { locale = 'en-US', pageType = 'first', images = new Map(), title, doc = document, template = false } = {}) {
+export function exportConnect(design, data, { locale = 'en-US', lang = null, pageType = 'first', images = new Map(), title, doc = document, template = false } = {}) {
   // template: Vorlage für den Flow-Generator (flow-template.js). Alle Elemente werden gezeigt und
   // behalten ihre Markierungen (data-rd-id, data-rd-cell, rd-repeat, Bildkandidaten).
-  const r = createDesignRenderer({ locale, conditions: template ? 'show' : 'apply', inspect: template, doc });
+  const r = createDesignRenderer({ locale, lang: template ? null : lang, conditions: template ? 'show' : 'apply', inspect: template, doc });
   const sheet = r.render(design, data, { pageType });
   const p = design.page || {};
   const m = p.margin || {};
