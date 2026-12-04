@@ -11,7 +11,7 @@ import { createIfsApi } from '../lib/ifs-api.js';
 import { createDesignStore } from '../lib/design-store.js';
 import { parseXsd } from '../lib/xsd-sample.js';
 import { shapeFromModel } from '../lib/data-json.js';
-import { buildReportsCode, publishReport, createRuntimeFlow } from '../lib/flow-publish.js';
+import { buildReportsCode, publishReport, createRuntimeFlow, createRuntimeTestApp } from '../lib/flow-publish.js';
 
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = 'rd.flowToken';
@@ -340,6 +340,30 @@ $('rt-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     message('rt-msg', 'ok', box);
   } catch (err) {
     message('rt-msg', 'error', err.message);
+  }
+}));
+
+$('rt-test').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('rt-test-msg', '', '');
+  try {
+    const ifsConnector = state.connectors.find((c) => c.id === $('rt-ifs').value);
+    const fileSystemConnector = state.connectors.find((c) => c.id === $('rt-fs').value);
+    if (!ifsConnector) throw new Error('Bitte den IFS-Connector wählen (für die Logos).');
+    if (!fileSystemConnector) throw new Error('Bitte einen File-System-Connector wählen.');
+    const job = await loadJob().catch(() => null);
+    if (!job || !job.reportId || !job.xml) throw new Error('Kein Report-XML vorhanden. Im Side Panel einen Report holen (Druck auf NO_PRINTOUT).');
+    const test = { reportKey: job.reportId, layoutName: $('pub-layout').value.trim(), locale: job.numberFormatting || 'en-US', xml: job.xml };
+    const r = await createRuntimeTestApp({ flow, orgId: state.orgId, packageId: $('f-pkg').value, name: `RD Test – Laufzeit ${job.reportId} ${stamp()}`, test, ifsConnector, fileSystemConnector, userId: state.userId });
+    const box = document.createElement('div');
+    box.append(`Test-App „${r.name}“ angelegt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${job.xmlKind === 'data' ? ' Hinweis: nur Daten-XML ohne Beschriftungen.' : ''} Im Designer öffnen, committen und starten. `);
+    const a = document.createElement('a');
+    a.href = designerUrl(state.orgId, r.id);
+    a.target = '_blank';
+    a.textContent = 'Im Flow-Designer öffnen';
+    box.append(a);
+    message('rt-test-msg', 'ok', box);
+  } catch (err) {
+    message('rt-test-msg', 'error', err.message);
   }
 }));
 

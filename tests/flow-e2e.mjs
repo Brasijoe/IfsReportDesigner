@@ -71,7 +71,9 @@ try {
   check('Sofort-Filter: filtert und setzt Wert', typeOpts.length === 1 && (await page.inputValue('#rt-ifs')) === 'con-ifs', typeOpts.join('|'));
   await page.evaluate(() => { document.getElementById('rt-ifs').value = ''; });
   check('Sofort-Filter folgt dem Wert aus dem Code', !/IFS Cloud/.test(await typeBox.inputValue()), await typeBox.inputValue());
+  await page.click('#pkg-combo input');
   await page.fill('#pkg-combo input', 'report');
+  await page.waitForFunction(() => document.querySelectorAll('#pkg-combo .combo-option').length === 1, null, { timeout: 5000 }).catch(() => {});
   await page.click('#pkg-combo .combo-option:has-text("IFS Report Designer")');
   await page.waitForFunction((id) => document.getElementById('f-pkg').value === id, pkg.id);
 
@@ -125,7 +127,7 @@ try {
     const fx = (f) => fetch('/tests/fixtures/' + f).then((r) => r.text());
     const shape = shapeFromModel(parseXsd(await fx('demo.xsd')));
     const { design } = importRdl(parseXml(await fx('demo.rdl')), { shape });
-    await chrome.storage.session.set({ 'rd.tokens': { [ifs]: { token: 'tok-1', expiresAt: Date.now() + 3600e3 } }, 'rd.job': { baseUrl: ifs, reportId: 'DEMO_INVOICE_REP', layoutName: 'DemoInvoiceRep.rdl' } });
+    await chrome.storage.session.set({ 'rd.tokens': { [ifs]: { token: 'tok-1', expiresAt: Date.now() + 3600e3 } }, 'rd.job': { baseUrl: ifs, reportId: 'DEMO_INVOICE_REP', layoutName: 'DemoInvoiceRep.rdl', xmlKind: 'full', numberFormatting: 'de-DE', xml: await fx('demo-full.xml') } });
     await chrome.storage.local.set({ 'rd.work.DEMO_INVOICE_REP.DemoInvoiceRep.rdl': { design, savedAt: new Date().toISOString() } });
   }, IFS);
   await page.reload();
@@ -172,6 +174,16 @@ try {
   await page.click('#rt-go');
   await page.waitForFunction(() => /vorhanden und wird genutzt/.test(document.getElementById('rt-msg').innerText), null, { timeout: 20000 });
   check('Zweiter Klick: getaggter Flow wird genutzt, nichts Neues, RdGateway unverändert', [...mock.state.items.values()].filter((i) => i.type === 'component' && /Report-Gateway/.test(i.name)).length === 1 && mock.state.tags.filter((t) => t.name === 'IfsReportGateway').length === 1 && mock.state.commits.length === commitsBefore + 1);
+  // Testlauf: neue App mit dem XML aus der Extension, gleiche Schritte, kein GetFullXml/Upload
+  const appsBefore = [...mock.state.items.values()].filter((i) => i.type === 'application').length;
+  await page.click('#rt-test');
+  await page.waitForSelector('#rt-test-msg .msg', { timeout: 20000 });
+  const tMsg = await page.innerText('#rt-test-msg');
+  const tApp = [...mock.state.items.values()].find((i) => i.type === 'application' && /Laufzeit DEMO_INVOICE_REP/.test(i.name));
+  const tScripts = tApp ? tApp.data.filter((e) => e.type === 'step-created' && e.stepType === 'script').map((e) => e.configuration.script).join('\n') : '';
+  check('Test-App angelegt: XML aus der Extension, render + PDF, ohne GetFullXml/Upload', /Test-App .* angelegt/.test(tMsg) && tApp && [...mock.state.items.values()].filter((i) => i.type === 'application').length === appsBefore + 1
+    && /rdTest\.xml/.test(tScripts) && /RdReports\.render\(rdTest\.reportKey/.test(tScripts) && /convertHtmlToPdf/.test(tScripts) && !/getFullXml|uploadPdf/.test(tScripts) && /INVOICE/.test(tScripts), tMsg);
+  check('Test-App: PDF im User-Step', tApp && tApp.data.some((e) => e.type === 'step-created' && e.stepType === 'user' && e.configuration.controls[0].source.path === 'testPdfs'));
   check('Kein DELETE/PATCH/PUT außer Modul-Branch', !mock.state.writes.some((w) => ['DELETE', 'PATCH'].includes(w.method) || (w.method === 'PUT' && !/branches/.test(w.path))));
   await page.screenshot({ path: path.join(OUT, 'flow-seite.png'), fullPage: true });
   check('Keine Skriptfehler', errors.length === 0, errors.join(' | '));

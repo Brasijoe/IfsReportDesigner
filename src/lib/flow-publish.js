@@ -1,7 +1,7 @@
 // Veröffentlichen in Flow: Modul RdReports (alle Designs), Modul RdGateway, Laufzeit-Flow.
 // Regeln: Module dürfen angelegt/committet werden; Flows nur neu anlegen und speichern.
 import { buildTemplate } from './flow-template.js';
-import { generateReportsModule, generateGatewayModule, buildRuntimeFlow, pack, unpack, packedDesignsOf, MODULE_REPORTS, MODULE_GATEWAY } from './flow-codegen.js';
+import { generateReportsModule, generateGatewayModule, buildRuntimeFlow, buildRuntimeTestFlow, pack, unpack, packedDesignsOf, MODULE_REPORTS, MODULE_GATEWAY } from './flow-codegen.js';
 import { lintFlowScript } from './flowscript-lint.js';
 import { rdTag, uniqueName, parseRdTag, RUNTIME_TAG, MODULE_TAGS } from './flow-connect.js';
 
@@ -132,4 +132,22 @@ export async function createRuntimeFlow({ flow, orgId, packageId, name, ifsConne
   const item = await flow.createAsset(orgId, packageId, { name: finalName, type: 'component', description, tagIds: tag && tag.id ? [tag.id] : [] });
   const saved = await flow.saveNewFlow(orgId, item.id, designer);
   return { id: item.id, name: finalName, existing: false, tagWarning, gatewayCreated: gw.created, gatewayUpdated: gw.updated, ...saved };
+}
+
+/**
+ * Test-App für den Laufzeit-Flow anlegen: gleiche Schritte, aber XML aus der Extension, kein GetFullXml/Upload.
+ * Immer eine NEUE App (nie überschreiben), nicht committet.
+ */
+export async function createRuntimeTestApp({ flow, orgId, packageId, name, test, ifsConnector, fileSystemConnector, userId }) {
+  const reports = await findModule(flow, orgId, packageId, MODULE_REPORTS, MODULE_TAGS.reports);
+  if (!reports) throw new Error('Erst den Report veröffentlichen (Karte 3): das Modul RdReports fehlt noch.');
+  const ra = await flow.asset(orgId, packageId, reports.id);
+  // Erst prüfen/bauen, dann anlegen
+  buildRuntimeTestFlow({ userId, ifsConnector, fileSystemConnector, test, modules: { reports: { id: ra.id, headVersionId: ra.mainBranch.headVersionId }, gateway: { id: 'x', headVersionId: 'x' } } });
+  const gw = await ensureGatewayModule({ flow, orgId, packageId });
+  const designer = buildRuntimeTestFlow({ userId, ifsConnector, fileSystemConnector, test, modules: { reports: { id: ra.id, headVersionId: ra.mainBranch.headVersionId }, gateway: gw } });
+  const finalName = uniqueName(name || `RD Test – Laufzeit ${test.reportKey}`, await flow.products(orgId, packageId));
+  const app = await flow.createProduct(orgId, packageId, { name: finalName, type: 'application', description: `Testlauf des Laufzeit-Flows mit XML aus der Extension. ${rdTag('test-runtime')}` });
+  const saved = await flow.saveNewFlow(orgId, app.id, designer);
+  return { id: app.id, name: finalName, gatewayCreated: gw.created, gatewayUpdated: gw.updated, ...saved };
 }

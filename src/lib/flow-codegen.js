@@ -579,6 +579,62 @@ export const GATEWAY_PARAMS = '{\r\n    traceId: text,\r\n    reportKey: text,\r
 /**
  * Designer-Daten des Laufzeit-Flows. modules: { reports: {id, headVersionId}, gateway: {id, headVersionId} }
  */
+/** Ausdrücke für die gemeinsamen Schritte: im Laufzeit-Flow die Gateway-Parameter, in der Test-App ein Testdatensatz. */
+const RUNTIME_SRC = { reportKey: 'reportKey', layoutName: 'layoutName', xml: 'reportXml', locale: 'isNullOrEmpty(numberFormatting, language)', fileName: 'reportKey & "_" & str(dataKey) & ".pdf"' };
+const TEST_SRC = { reportKey: 'rdTest.reportKey', layoutName: 'rdTest.layoutName', xml: 'rdTest.xml', locale: 'rdTest.locale', fileName: 'rdTest.reportKey & "_Test.pdf"' };
+
+/** Logos holen → HTML bauen → PDF rendern (gleich für Laufzeit-Flow und Test-App). Liefert den PDF-Step. */
+function reportSteps(f, { after, ifsConnector, fileSystemConnector, src }) {
+  const imgs = f.script('Logos holen', 'reportImages', [
+    '// Bildnamen aus dem XML (laut Design), Dateien aus IFS ReportImagesHandling.',
+    `let names = RdReports.images(${src.reportKey}, ${src.layoutName}, ${src.xml});`,
+    `return RdGateway.getImages(${src.reportKey}, names);`
+  ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Logos werden geholt …', after });
+  const html = f.script('HTML bauen', 'report', [
+    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). html = ganzes Dokument.',
+    `return RdReports.render(${src.reportKey}, ${src.layoutName}, ${src.xml}, ${src.locale}, reportImages);`
+  ].join('\r\n'), { after: imgs });
+  return f.script('PDF rendern', 'pdf', [
+    'open FileSystem;',
+    '',
+    '// Ein Aufruf: Seiten sind im HTML mit <pagebreak /> getrennt (Kopf/Fuß/Seitenzahl je Seite).',
+    `let fileName = ${src.fileName};`,
+    'let margin = { marginTop: report.marginTop, marginBottom: report.marginBottom, marginLeft: report.marginLeft, marginRight: report.marginRight };',
+    '// Seitenformat muss ein fester Wert sein (FileSystem.LayoutType), daher je Format ein Zweig.',
+    ...pdfLayoutCases()
+  ].join('\r\n'), { connector: fileSystemConnector, loadingMessage: 'PDF wird gerendert …', after: html });
+}
+
+/**
+ * Test-App für den Laufzeit-Flow: gleiche Schritte (Logos, RdReports.render, PDF), aber mit dem XML aus der
+ * Extension statt GetFullXml (Einmal-Token) und ohne Upload. Das PDF wird im User-Step angezeigt.
+ */
+export function buildRuntimeTestFlow({ userId, ifsConnector, fileSystemConnector, modules, test, deterministic = false }) {
+  if (!ifsConnector) throw new Error('Kein IFS-Connector gewählt.');
+  if (!fileSystemConnector) throw new Error('Kein File-System-Connector gewählt.');
+  if (!test || !test.xml) throw new Error('Kein Report-XML vorhanden. Im Side Panel einen Report holen (Druck auf NO_PRINTOUT).');
+  const f = createFlowBuilder({ userId, deterministic });
+  f.module(MODULE_REPORTS, modules.reports.id, modules.reports.headVersionId);
+  f.module(MODULE_GATEWAY, modules.gateway.id, modules.gateway.headVersionId);
+  const start = f.start();
+  const data = f.script('Testdaten (XML aus der Extension)', 'rdTest', [
+    '// Statt GetFullXml: das XML, das die Extension beim Holen des Reports bekommen hat.',
+    `return { reportKey: ${vs(test.reportKey)}, layoutName: ${vs(test.layoutName || '')}, locale: ${vs(test.locale || 'en-US')},`,
+    `    xml: ${vs(test.xml)} };`
+  ].join('\r\n'), { after: start });
+  const pdf = reportSteps(f, { after: data, ifsConnector, fileSystemConnector, src: TEST_SRC });
+  const list = f.script('Zum Anzeigen', 'testPdfs', 'return [pdf];', { after: pdf });
+  const show = f.user('PDF ansehen', [f.fileGallery('Test-PDF (gleiche Schritte wie der Laufzeit-Flow)', 'testPdfs')], { after: list, buttons: [{ label: 'Fertig' }] });
+  const end = f.end();
+  show.buttons[0].to = end;
+  show.connect();
+  f.annotation([
+    `IFS Report Designer – Testlauf ${test.reportKey}${test.layoutName ? ' / ' + test.layoutName : ''}`,
+    'Gleiche Schritte wie der Laufzeit-Flow (Logos, RdReports.render, PDF), aber mit dem XML aus der Extension. Kein GetFullXml, kein Upload an IFS.'
+  ].join('\n'), { x: 0, y: 180 }, { width: 900, height: 100 });
+  return f.toDesigner();
+}
+
 export function buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, modules, deterministic = false }) {
   if (!ifsConnector) throw new Error('Kein IFS-Connector gewählt.');
   if (!fileSystemConnector) throw new Error('Kein File-System-Connector gewählt.');
@@ -590,25 +646,7 @@ export function buildRuntimeFlow({ userId, ifsConnector, fileSystemConnector, mo
     '// Einmal-Token: nicht wiederholen. Bei Fehler den Druck in IFS neu auslösen.',
     'return RdGateway.getFullXml(printJobKey, traceId);'
   ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Report-XML wird geholt …', after: start });
-  const imgs = f.script('Logos holen', 'reportImages', [
-    '// Bildnamen aus dem XML (laut Design), Dateien aus IFS ReportImagesHandling.',
-    'let names = RdReports.images(reportKey, layoutName, reportXml);',
-    'return RdGateway.getImages(reportKey, names);'
-  ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Logos werden geholt …', after: xml });
-  const html = f.script('HTML bauen', 'report', [
-    '// Design aus dem Modul RdReports (in der Extension veröffentlicht). html = ganzes Dokument.',
-    'let locale = isNullOrEmpty(numberFormatting, language);',
-    'return RdReports.render(reportKey, layoutName, reportXml, locale, reportImages);'
-  ].join('\r\n'), { after: imgs });
-  const pdf = f.script('PDF rendern', 'pdf', [
-    'open FileSystem;',
-    '',
-    '// Ein Aufruf: Seiten sind im HTML mit <pagebreak /> getrennt (Kopf/Fuß/Seitenzahl je Seite).',
-    'let fileName = reportKey & "_" & str(dataKey) & ".pdf";',
-    'let margin = { marginTop: report.marginTop, marginBottom: report.marginBottom, marginLeft: report.marginLeft, marginRight: report.marginRight };',
-    '// Seitenformat muss ein fester Wert sein (FileSystem.LayoutType), daher je Format ein Zweig.',
-    ...pdfLayoutCases()
-  ].join('\r\n'), { connector: fileSystemConnector, loadingMessage: 'PDF wird gerendert …', after: html });
+  const pdf = reportSteps(f, { after: xml, ifsConnector, fileSystemConnector, src: RUNTIME_SRC });
   const up = f.script('PDF an IFS zurückgeben', 'upload', 'return RdGateway.uploadPdf(printJobKey, traceId, dataKey, pdf.filename, pdf.data);', { connector: ifsConnector, loadingMessage: 'PDF wird hochgeladen …', after: pdf });
   f.end({ after: up });
   f.annotation([
