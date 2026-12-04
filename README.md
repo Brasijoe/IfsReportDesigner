@@ -33,6 +33,7 @@ ToDo-Liste zum Abhaken: [Report Designer Prototyp – ToDo](https://claude.ai/ar
 4. Karte 2: Report suchen, Layout wählen. Externe Layouts (Gateway) stehen oben, die Liste ist nach Typ gruppiert. Als Vorlage dient das .rdl-Layout des Reports.
 5. „Designer öffnen“: der Designer startet sofort mit Beispieldaten aus dem Schema.
 6. Im Designer „Mit echten Daten füllen“: Dialog mit den Parametern aus dem `$metadata` der Report-Projection (Pflichtfelder mit *), oder einen vorhandenen ResultKey laden. Gedruckt wird nur auf `NO_PRINTOUT`, und zwar mit dem .rdl-Layout, nie mit einem externen Layout. Das liefert das IFS-PDF und das volle XML mit Beschriftungen.
+6b. Im Designer „Flow“: Design in Novacura Flow veröffentlichen (Modul RdReports), als neues externes Layout in IFS kopieren (sofort veröffentlicht, danach arbeitet der Designer am neuen Layout) oder ein veröffentlichtes Design aus Flow laden. Anmeldung und Package wählst du auf der Flow-Seite (Side Panel, Karte 3).
 7. Der Designer-Tab zeigt das Layout als HTML neben dem IFS-PDF. Element anklicken zeigt XPath, Wert, Bedingung. Unter „Vorschau-Optionen“: IFS-Daten / + Beispielzeilen (leere Listen aus dem Schema füllen) / Nur Beispiel, Bedingungen anwenden oder Ausgeblendete zeigen, erste Seite / Folgeseite, Zahlenformat.
 
 Grenzen der Vorschau: kein echter Seitenumbruch (Hilfslinie bei Seitenhöhe), Logos aus IFS „Report Logos/Images“, Bilder aus der Media Library nur als Platzhalter, IFS-Erweiterungsfunktionen nur `strCase`, `pageNumber`, `totalPages`.

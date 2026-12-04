@@ -171,6 +171,7 @@ try {
       });
       await step('Designer: Element anklicken zeigt den JSON-Ausdruck (aus XPath umgesetzt)', async () => {
         await opt(); await designer.check('#ed-pro'); // Ausdrücke sind nur im Profi-Modus sichtbar
+        await designer.waitForFunction(() => document.querySelectorAll('#paper .rd-bound[title*="data."]').length > 0, null, { timeout: 5000 }).catch(() => { throw new Error('Profi-Modus mit echten Daten: keine markierten Felder auf der Seite'); });
         await designer.click('#paper .rd-text:has-text("INV-42")');
         await designer.waitForSelector('#inspect .props');
         const v = await designer.locator('#inspect textarea').last().inputValue().catch(() => '');

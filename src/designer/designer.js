@@ -22,6 +22,8 @@ import { autoEnhanceSelects } from '../ui/combobox.js';
 import { saveJob } from '../lib/job.js';
 import { reportIdToProjection } from '../lib/ifs-api.js';
 import { fetchReportData, printLayoutFor } from '../lib/report-data.js';
+import { createFlowClient } from '../lib/flow-connect.js';
+import { buildReportsCode, publishReport, listFlowDesigns } from '../lib/flow-publish.js';
 autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 
 const $ = (id) => document.getElementById(id);
@@ -172,12 +174,13 @@ async function loadAll(job) {
   src.textContent = job.xmlKind === 'full' ? 'echte Daten (mit Beschriftungen)' : job.xmlKind === 'data' ? 'echte Daten (ohne Beschriftungen)' : 'Beispieldaten';
   src.title = job.xmlKind === 'full' ? 'Volles XML aus dem Druckauftrag' : job.xmlKind === 'data' ? 'Daten-XML aus dem Archiv' : 'Ohne IFS-Daten: Beispielwerte aus dem Schema (.xsd)';
   $('fill-real').disabled = !job.baseUrl;
+  $('flow-open').disabled = !job.reportId;
   src.className = 'pill ' + (job.xmlKind === 'full' ? 'ok' : 'warn');
 
   const api = apiFor(job);
   $('html-info').textContent = 'lädt …';
   const tasks = [];
-  const rdlName = job.sourceLayout || (job.layoutName && /\.rdl$/i.test(job.layoutName) ? job.layoutName : null);
+  const rdlName = job.sourceLayout || (job.layoutName && !job.layoutExternal && /\.rdl$/i.test(job.layoutName) ? job.layoutName : null);
   if (rdlName) {
     tasks.push(api.getLayout(job.reportId, rdlName).then((t) => {
       S.rdlDoc = parseXml(t, 'Layout (.rdl)');
@@ -479,9 +482,26 @@ function renderDesign(data) {
     notes.push(`Import aus ${S.job.layoutName}: ${stats.converted} von ${stats.expressions} XPath-Ausdrücken in JSON-Ausdrücke umgesetzt${warnings.length ? `, ${warnings.length} offen (Tab Design)` : ''}.`);
   }
   renderNotes(notes, r.warnings);
+  markPro();
   markSelection();
   showProps();
   updateEditBar();
+}
+/** Profi-Modus auf der Seite: datengebundene Elemente markieren, Ausdruck als Tooltip. */
+function markPro() {
+  for (const node of $('paper').querySelectorAll('[data-rd-id]')) {
+    const entry = S.index.get(node.dataset.rdId);
+    const v = entry && entry.el.type === 'text' && entry.el.value;
+    const bound = !!(prefs.pro && v && !/^'(?:[^']|'')*'$/.test(v.trim()));
+    node.classList.toggle('rd-bound', bound);
+    if (bound) {
+      if (!node.dataset.rdTitle) node.dataset.rdTitle = node.title || ' ';
+      node.title = v + (entry.el.visibleIf ? `\nSichtbar wenn: ${entry.el.visibleIf}` : '');
+    } else if (node.dataset.rdTitle) {
+      node.title = node.dataset.rdTitle.trim();
+      delete node.dataset.rdTitle;
+    }
+  }
 }
 
 /** Ersetzt Bild-Platzhalter durch die Bilder aus IFS (Report Logos / Report Images). */
@@ -924,7 +944,7 @@ for (const [id, key] of [['ed-guides', 'guides'], ['ed-auto', 'autoArrange'], ['
   $(id).addEventListener('change', () => {
     prefs[key] = $(id).checked;
     savePrefs();
-    if (key === 'pro') { applyPro(); renderFields(); showProps(); }
+    if (key === 'pro') { applyPro(); renderFields(); showProps(); markPro(); }
   });
 }
 function applyPro() { document.body.classList.toggle('pro', !!prefs.pro); }
@@ -2266,6 +2286,201 @@ $('run-archive').addEventListener('click', async () => {
     setFillRunning(false);
   }
 });
+
+// ---------- Novacura Flow: veröffentlichen, als externes Layout kopieren, aus Flow laden ----------
+// Anmeldung und Package kommen von der Flow-Seite (Karte 1): Token in chrome.storage.session, Package in rd.flowPrefs.
+const FLOW_TOKEN_KEY = 'rd.flowToken';
+const FLOW_PREFS_KEY = 'rd.flowPrefs';
+const flowPrefs = async () => (await chrome.storage.local.get(FLOW_PREFS_KEY))[FLOW_PREFS_KEY] || {};
+const saveFlowPrefs = async (p) => chrome.storage.local.set({ [FLOW_PREFS_KEY]: { ...(await flowPrefs()), ...p } });
+const flowClient = createFlowClient({
+  getToken: async () => {
+    const { [FLOW_TOKEN_KEY]: t } = await chrome.storage.session.get(FLOW_TOKEN_KEY);
+    return t && t.token && Date.now() < t.expiresAt ? t.token : null;
+  },
+  onWrite: (m, p) => console.info('[RD] Flow', m, p)
+});
+const FL = { mode: 'pub', orgId: null, packageId: null, fromList: [] };
+
+function flMsg(boxId, kind, text) {
+  const box = $(boxId);
+  box.innerHTML = '';
+  if (text) box.appendChild(el('div', { class: 'msg ' + kind }, text));
+}
+async function flBusy(btn, fn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label + ' …';
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+document.querySelectorAll('[data-fl]').forEach((b) => b.addEventListener('click', () => setFlowMode(b.dataset.fl)));
+function setFlowMode(m) {
+  FL.mode = m;
+  document.querySelectorAll('[data-fl]').forEach((b) => b.classList.toggle('on', b.dataset.fl === m));
+  document.querySelectorAll('[data-fl-body]').forEach((b) => (b.hidden = b.dataset.flBody !== m));
+}
+
+/** Prüft Flow-Token und Package; zeigt den Stand oben im Dialog. */
+async function flowReady() {
+  const box = $('flow-conn');
+  box.innerHTML = '';
+  const flowPage = el('a', { href: chrome.runtime.getURL('src/flow/flow.html'), target: '_blank' }, 'Flow-Seite');
+  const { [FLOW_TOKEN_KEY]: t } = await chrome.storage.session.get(FLOW_TOKEN_KEY);
+  const p = await flowPrefs();
+  FL.orgId = p.orgId || (t && t.orgId) || null;
+  FL.packageId = p.packageId || null;
+  if (!t || !t.token || Date.now() >= t.expiresAt) {
+    box.append(el('div', { class: 'msg warn' }, 'Nicht mit Flow verbunden. Auf der ', flowPage, ' verbinden (Karte 1) und ein Package wählen, dann hier erneut öffnen.'));
+    return false;
+  }
+  if (!FL.orgId || !FL.packageId) {
+    box.append(el('div', { class: 'msg warn' }, 'Kein Package gewählt. Auf der ', flowPage, ' ein Package wählen.'));
+    return false;
+  }
+  box.append('Package: ');
+  const name = el('b', {}, '…');
+  box.append(name, ' (ändern auf der ', flowPage, ')');
+  flowClient.packages(FL.orgId).then((list) => { const x = list.find((k) => k.id === FL.packageId); name.textContent = x ? x.name : FL.packageId; }).catch(() => { name.textContent = FL.packageId; });
+  return true;
+}
+const needFlow = () => {
+  if (!FL.orgId || !FL.packageId) throw new Error('Erst auf der Flow-Seite mit Flow verbinden und ein Package wählen.');
+};
+
+$('flow-open').addEventListener('click', async () => {
+  if (!S.job) return;
+  for (const id of ['pub-msg', 'pub-copy-msg', 'pub-from-msg']) flMsg(id);
+  $('pub-pre').hidden = true;
+  const p = await flowPrefs();
+  const job = S.job;
+  $('pub-layout').value = (p.gatewayLayouts || {})[job.reportId] ?? (job.layoutExternal ? job.layoutName : '');
+  const pg = (p.paging || {})[job.reportId] || { mode: 'flow' };
+  $('pub-paging').value = pg.mode === 'off' ? 'off' : 'flow';
+  $('pub-rows1').value = pg.first || '';
+  $('pub-rows2').value = pg.next || '';
+  if (!$('pub-copy-name').dataset.for || $('pub-copy-name').dataset.for !== job.reportId) {
+    $('pub-copy-name').value = String(job.sourceLayout || job.layoutName || job.reportId).replace(/\.[^.]+$/, '') + 'Flow.rdl';
+    $('pub-copy-name').dataset.for = job.reportId;
+  }
+  setFlowMode(FL.mode);
+  $('flow-dlg').showModal();
+  await flowReady();
+});
+
+function pagingFromForm() {
+  return { mode: $('pub-paging').value, first: Number($('pub-rows1').value) || null, next: Number($('pub-rows2').value) || null };
+}
+/** Eintrag für RdReports aus dem Design, das gerade im Designer offen ist. */
+async function currentFlowEntry(layoutName = $('pub-layout').value.trim()) {
+  if (!S.design) throw new Error('Kein Design offen.');
+  if (!S.shape) throw new Error('Schema (.xsd) des Reports fehlt; ohne Schema lässt sich kein FlowScript erzeugen.');
+  const paging = pagingFromForm();
+  const p = await flowPrefs();
+  await saveFlowPrefs({ gatewayLayouts: { ...(p.gatewayLayouts || {}), [S.job.reportId]: layoutName }, paging: { ...(p.paging || {}), [S.job.reportId]: paging } });
+  return { reportId: S.job.reportId, layoutName, paging, name: `Designer ${S.job.layoutName || ''}`.trim(), design: JSON.parse(JSON.stringify(S.design)), shape: S.shape, savedAt: new Date().toISOString() };
+}
+
+$('pub-code').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-msg');
+  try {
+    const built = await buildReportsCode({ entry: await currentFlowEntry() });
+    $('pub-pre').hidden = false;
+    $('pub-pre').textContent = built.code.replace(/\/\*rd:[^*]*\*\//g, '/*rd:…*/');
+    flMsg('pub-msg', built.warnings.length ? 'warn' : 'ok', `${Math.round(built.code.length / 1024)} KB FlowScript erzeugt. ${built.paging}` + (built.warnings.length ? ' Hinweise: ' + built.warnings.join(' · ') : ''));
+  } catch (err) {
+    flMsg('pub-msg', 'error', err.message);
+  }
+}));
+
+$('pub-go').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-msg');
+  try {
+    needFlow();
+    const r = await publishReport({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId, entry: await currentFlowEntry() });
+    flMsg('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. ${r.paging} Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+  } catch (err) {
+    flMsg('pub-msg', 'error', err.message);
+  }
+}));
+
+// Als externes Layout kopieren: neues leeres IFS-Layout (ExternalReport), Design übernehmen, sofort veröffentlichen
+$('pub-copy').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-copy-msg');
+  const job = S.job;
+  const name = $('pub-copy-name').value.trim();
+  let created = null;
+  try {
+    needFlow();
+    if (!name) throw new Error('Namen für das neue Layout eingeben, z. B. „…Flow.rdl“.');
+    if (!S.design) throw new Error('Kein Design offen.');
+    const design = JSON.parse(JSON.stringify(S.design));
+    const api = apiFor(job);
+    created = await api.createExternalLayout({ reportId: job.reportId, layoutName: name, layoutTitle: $('pub-copy-title').value.trim(), onStep: (t) => flMsg('pub-copy-msg', 'info', t + ' …') });
+    const layoutName = created.LayoutName;
+    await dstore.setWork(job.reportId, layoutName, design);
+    const taken = new Set((await dstore.list(job.reportId)).map((d) => d.name));
+    let dname = `Extern: ${layoutName}`;
+    for (let i = 2; taken.has(dname); i++) dname = `Extern: ${layoutName} (${i})`;
+    await dstore.save(job.reportId, dname, design);
+    flMsg('pub-copy-msg', 'info', 'In Flow veröffentlichen …');
+    const entry = { ...(await currentFlowEntry(layoutName)), name: dname, design };
+    const r = await publishReport({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId, entry });
+    $('pub-layout').value = layoutName;
+    flMsg('pub-copy-msg', 'ok', `Layout „${layoutName}“ in IFS angelegt (External Reports Gateway, leer), Design als „${dname}“ gespeichert und in Flow veröffentlicht (RdReports ${r.created ? 'angelegt' : 'aktualisiert'}). Der Designer arbeitet jetzt am neuen Layout.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+    // Weiter am neuen Layout arbeiten; Vorlage bleibt das .rdl (gedruckt wird nie das externe Layout)
+    await saveJob({ ...job, layoutName, layoutTitle: created.LayoutTitle || null, layoutType: created.LayoutType || 'ExternalReport', layoutExternal: true, sourceLayout: job.sourceLayout || (/\.rdl$/i.test(job.layoutName || '') && !job.layoutExternal ? job.layoutName : null) });
+  } catch (err) {
+    flMsg('pub-copy-msg', 'error', (created ? `Layout „${created.LayoutName}“ ist in IFS angelegt, aber: ` : '') + err.message + (created ? ' Unter „Veröffentlichen“ (Gateway-Layout = neuer Name) erneut versuchen.' : ''));
+  }
+}));
+
+// Aus Flow laden: veröffentlichte Designs zurückholen
+const entryLabel = (x) => `${x.reportId} – ${x.layoutName || 'alle externen Layouts'}${x.savedAt ? ' (' + new Date(x.savedAt).toLocaleString('de-DE') + ')' : ''}`;
+$('pub-from-list').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-from-msg');
+  try {
+    needFlow();
+    FL.fromList = await listFlowDesigns({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId });
+    const mine = FL.fromList.filter((x) => x.reportId === S.job.reportId);
+    const others = FL.fromList.filter((x) => !mine.includes(x));
+    const sel = $('pub-from');
+    sel.innerHTML = '';
+    for (const x of [...mine, ...others]) sel.append(new Option(entryLabel(x), String(FL.fromList.indexOf(x))));
+    if (!sel.options.length) sel.append(new Option('– keine Designs im Modul RdReports –', ''));
+    flMsg('pub-from-msg', FL.fromList.length ? 'ok' : 'info', FL.fromList.length ? `${FL.fromList.length} veröffentlichte(s) Design(s) gefunden.` : 'Im gewählten Package gibt es noch keine veröffentlichten Designs.');
+  } catch (err) {
+    flMsg('pub-from-msg', 'error', err.message);
+  }
+}));
+$('pub-from-load').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-from-msg');
+  try {
+    const entry = FL.fromList[Number($('pub-from').value)];
+    if (!entry || $('pub-from').value === '') throw new Error('Erst „Liste aus Flow holen“ und ein Design wählen.');
+    const taken = new Set((await dstore.list(entry.reportId)).map((d) => d.name));
+    const base = `Flow: ${entry.layoutName || entry.reportId} (${new Date(entry.savedAt || Date.now()).toLocaleDateString('de-DE')})`;
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
+    await dstore.save(entry.reportId, name, entry.design);
+    const p = await flowPrefs();
+    if (entry.layoutName) await saveFlowPrefs({ gatewayLayouts: { ...(p.gatewayLayouts || {}), [entry.reportId]: entry.layoutName } });
+    if (entry.paging) await saveFlowPrefs({ paging: { ...((await flowPrefs()).paging || {}), [entry.reportId]: entry.paging } });
+    if (entry.reportId === S.job.reportId) {
+      commit(() => JSON.parse(JSON.stringify(entry.design)), { select: null });
+      flMsg('pub-from-msg', 'ok', `In den Editor geladen und als „${name}“ gespeichert. Rückgängig mit Strg+Z.`);
+    } else {
+      flMsg('pub-from-msg', 'ok', `Als „${name}“ gespeichert. Es gehört zu ${entry.reportId}: dort im Side Panel den Report wählen und unter „Design“ öffnen.`);
+    }
+    if (tabShown('design')) refreshDesignTab();
+  } catch (err) {
+    flMsg('pub-from-msg', 'error', err.message);
+  }
+}));
 
 // ---------- Start ----------
 syncOptDot();

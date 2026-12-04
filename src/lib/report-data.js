@@ -2,7 +2,8 @@
 
 /** Externes Layout (External Reports Gateway, .irg): das Ziel, für das wir Designs bauen. */
 export const isExternalLayout = (l) => !!l && (/extern|gateway/i.test(l.LayoutType || '') || /\.irg$/i.test(l.LayoutName || ''));
-export const isRdlLayout = (l) => !!l && /\.rdl$/i.test(l.LayoutName || '');
+// Externe Layouts dürfen auch auf .rdl enden (z. B. „…Flow.rdl“): sie zählen nie als .rdl-Vorlage.
+export const isRdlLayout = (l) => !!l && !isExternalLayout(l) && /\.rdl$/i.test(l.LayoutName || '');
 
 /** Gruppenname für die Layout-Auswahl. */
 export function layoutGroup(l) {
@@ -35,7 +36,7 @@ export function sourceLayoutFor(chosen, layouts) {
  */
 export function printLayoutFor(job) {
   if (job.sourceLayout) return job.sourceLayout;
-  if (job.layoutName && !job.layoutExternal && !/\.irg$/i.test(job.layoutName)) return job.layoutName;
+  if (job.layoutName && !job.layoutExternal && !/extern|gateway/i.test(job.layoutType || '') && !/\.irg$/i.test(job.layoutName)) return job.layoutName;
   return null;
 }
 

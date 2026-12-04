@@ -16,6 +16,7 @@
       <div class="small muted" id="d-sub">Noch kein Report gewählt. Im Side Panel Report und Layout wählen.</div>
     </div>
     <span id="d-source" class="pill">–</span>
+    <button class="secondary" id="flow-open" disabled title="Design in Novacura Flow veröffentlichen, als externes Layout kopieren oder aus Flow laden">Flow</button>
     <button id="fill-real" disabled title="Report in IFS bestellen (oder Archiv-Eintrag laden) und die Vorschau mit echten Daten füllen. Gedruckt wird nur auf NO_PRINTOUT.">Mit echten Daten füllen</button>
   </header>
 
@@ -78,6 +79,44 @@
     </div>
     <label class="tb-field" title="Zoom"><span aria-hidden="true">🔍</span><input type="range" id="t-zoom" min="40" max="150" value="80" aria-label="Zoom"></label>
   </div>
+
+  <dialog id="flow-dlg" class="dlg">
+    <form method="dialog" class="dlg-head"><h2>Novacura Flow</h2><button class="tb" value="cancel" aria-label="Schließen">✕</button></form>
+    <div class="dlg-body">
+      <div id="flow-conn" class="small muted"></div>
+      <div class="seg wide" role="radiogroup" aria-label="Aktion">
+        <button data-fl="pub" class="on">Veröffentlichen</button>
+        <button data-fl="copy">Als externes Layout kopieren</button>
+        <button data-fl="from">Aus Flow laden</button>
+      </div>
+      <div data-fl-body="pub">
+        <p class="small muted" style="margin:0 0 8px">Erzeugt aus dem Design hier FlowScript und schreibt es in das Modul „RdReports“ im gewählten Package. Andere Reports bleiben erhalten, der Laufzeit-Flow ändert sich nicht.</p>
+        <div class="grid2">
+          <div class="field"><label for="pub-layout">Gateway-Layout <span class="info-tip" tabindex="0"><span class="tip">Name des externen Layouts in IFS (layoutName im Gateway-Aufruf). Leer = dieses Design gilt für alle externen Layouts des Reports.</span></span></label><input id="pub-layout" type="text" placeholder="leer = alle"></div>
+          <div class="field"><label for="pub-paging">Seiten <span class="info-tip" tabindex="0"><span class="tip">Seitenumbruch durch Flow: jede Seite bekommt Kopf und Fuß und „Seite n von N“; die Hauptliste wird nach Zeilen je Seite geteilt. Zeilen je Seite leer = aus den Höhen im Design geschätzt.</span></span></label><select id="pub-paging"><option value="flow">Seitenumbruch durch Flow</option><option value="off">Eine Seite (Kopf oben, Fuß am Ende)</option></select></div>
+          <div class="field"><label>Zeilen je Seite (erste / weitere)</label><div class="grid2"><input id="pub-rows1" type="number" min="1" placeholder="auto"><input id="pub-rows2" type="number" min="1" placeholder="auto"></div></div>
+        </div>
+        <div class="actions" style="margin-top:8px"><button class="secondary" id="pub-code" type="button">Code ansehen</button><button id="pub-go" type="button">In Flow veröffentlichen</button></div>
+        <div id="pub-msg"></div>
+        <pre class="code" id="pub-pre" hidden></pre>
+      </div>
+      <div data-fl-body="copy" hidden>
+        <p class="small muted" style="margin:0 0 8px">Legt in IFS ein neues, leeres Layout vom Typ „External Reports Gateway“ an (bestehende Layouts werden nie überschrieben), übernimmt das Design hier dafür und veröffentlicht es sofort in Flow. Danach arbeitest du im Designer am neuen Layout weiter.</p>
+        <div class="grid2">
+          <div class="field"><label for="pub-copy-name">Name des neuen Layouts</label><input id="pub-copy-name" type="text" placeholder="z. B. CustomerOrderConfRepFlow.rdl"></div>
+          <div class="field"><label for="pub-copy-title">Titel in IFS</label><input id="pub-copy-title" type="text" placeholder="leer = Name ohne Endung"></div>
+        </div>
+        <div class="actions" style="margin-top:8px"><button id="pub-copy" type="button">Kopieren (IFS + Flow)</button></div>
+        <div id="pub-copy-msg"></div>
+      </div>
+      <div data-fl-body="from" hidden>
+        <p class="small muted" style="margin:0 0 8px">Holt ein veröffentlichtes Design aus dem Modul RdReports zurück, speichert es als benanntes Design („Flow: …“) und lädt es in den Editor. Lokale Designs werden nicht überschrieben.</p>
+        <div class="field"><label for="pub-from">Veröffentlichtes Design</label><select id="pub-from"></select></div>
+        <div class="actions" style="margin-top:8px"><button class="secondary" id="pub-from-list" type="button">Liste aus Flow holen</button><button id="pub-from-load" type="button">Laden</button></div>
+        <div id="pub-from-msg"></div>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="fill-dlg" class="dlg">
     <form method="dialog" class="dlg-head"><h2>Mit echten Daten füllen</h2><button class="tb" value="cancel" aria-label="Schließen">✕</button></form>
