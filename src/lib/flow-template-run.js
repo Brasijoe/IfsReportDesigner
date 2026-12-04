@@ -2,6 +2,7 @@
 // FlowScript-Code (flow-codegen.js): Elementlisten auf dem IFS-XML, erster Wert als Text,
 // Zahlen über isNumber/val. Dient den Tests (Vergleich mit dem Connector-Export) und der Vorschau.
 import { formatNumber, formatDateTime } from './format.js';
+import { pickTranslation } from './translations.js';
 
 const kidsOf = (ns, name) => ns.flatMap((e) => Array.from(e.children).filter((c) => c.localName === name));
 const isNil = (e) => e.getAttribute('xsi:nil') === '1' || e.getAttribute('xsi:nil') === 'true' || e.getAttributeNS('http://www.w3.org/2001/XMLSchema-instance', 'nil') === 'true';
@@ -29,6 +30,10 @@ function ev(x, c, env) {
     case 'sec': return c[x.name] || [];
     case 'item': return env[x.v];
     case 'kids': return kidsOf(ev(x.base, c, env), x.name);
+    case 'tr': {
+      const hit = pickTranslation(Object.fromEntries(x.items), c.lang);
+      return hit !== null ? hit : ev(x.e, c, env);
+    }
     case 'extra': {
       // Zusatzfeld: liefert IFS es doch, gilt IFS; sonst zugeordneter Wert, sonst Platzhalter
       const base = ev(x.base, c, env);
@@ -167,10 +172,10 @@ export function pageCount(n, F, N, P) {
 
 /** Vorlage mit Seitenumbruch durch Flow → HTML je Seite (wie RdResult.pages). */
 /** Seitenblöcke (ohne Dokument-Kopf/-Ende) wie im Modul RdReports; null = ohne Seitenumbruch durch Flow. */
-function pageBlocks(tpl, xmlDoc, { locale = 'en-US', images = [], extra = [] } = {}) {
+function pageBlocks(tpl, xmlDoc, { locale = 'en-US', lang = null, images = [], extra = [] } = {}) {
   const pg = tpl.paged;
   if (!pg) return null;
-  const base = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images, extra };
+  const base = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, lang: lang || locale, images, extra };
   const wrap = (c, k, inner) => pg.pageOpen + run(k === 1 ? pg.first.head : pg.next.head, c, {}) + inner + run(k === 1 ? pg.first.foot : pg.next.foot, c, {}) + pg.pageClose;
   if (!pg.split) return [wrap({ ...base, page: 1, pages: 1 }, 1, run(pg.body, { ...base, page: 1, pages: 1 }, {}))];
   const sp = pg.split;
@@ -219,8 +224,8 @@ export function imageNames(tpl, xmlDoc) {
 }
 
 /** Vorlage + Report-XML (Dokument) → HTML wie zur Laufzeit in Flow. */
-export function runTemplate(tpl, xmlDoc, { locale = 'en-US', images = [], page = 1, pages = 1, extra = [] } = {}) {
-  const c = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images, page, pages, extra };
+export function runTemplate(tpl, xmlDoc, { locale = 'en-US', lang = null, images = [], page = 1, pages = 1, extra = [] } = {}) {
+  const c = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, lang: lang || locale, images, page, pages, extra };
   return tpl.head + run(tpl.body, c, {}) + tpl.tail;
 }
 

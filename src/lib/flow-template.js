@@ -314,7 +314,10 @@ export function buildTemplate(design, shape, { doc = document, pageType = 'first
 
     if (def && def.type === 'text') {
       if (def.xpath) warn(`Wert nicht umgesetzt: ${def.xpath}`);
-      return wrapIf(visible(def, scope), [open, { t: 'val', e: cx.expr(def.value, scope, 't'), fmt: def.format || null }, ...close]);
+      const base = cx.expr(def.value, scope, 't');
+      // Eigene Übersetzungen: zur Laufzeit je Sprache des Reports (c.lang), sonst der Grundtext
+      const tr = def.translations && Object.keys(def.translations).length ? { k: 'tr', items: Object.entries(def.translations).map(([c, t]) => [c, String(t)]), e: base, type: 't' } : base;
+      return wrapIf(visible(def, scope), [open, { t: 'val', e: tr, fmt: def.format || null }, ...close]);
     }
     if (def && def.type === 'image') {
       const cands = (def.sources || []).map((s) => cx.expr(s, scope, 't'));

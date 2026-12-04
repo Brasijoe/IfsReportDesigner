@@ -188,3 +188,26 @@ test('Zusatzfelder: Ebene, Platzhalter, Zuordnung per Schlüssel (Vorschau = Flo
   ok(X.checkExtra({ name: 'Y', level: 'data.LINES[]', keys: [] }, { shape }), 'Liste ohne Schlüssel abgelehnt');
   eq(X.checkExtra({ name: 'Y', level: 'data.LINES[]', keys: ['ITEM'] }, { shape }), null);
 });
+
+test('Übersetzungen eigener Texte: Vorschau, Flow-Vorlage und FlowScript je Sprache', async () => {
+  const { shape, doc, design, data } = await demo();
+  const { pickTranslation } = await import('/src/lib/translations.js');
+  const { generateReportsModule } = await import('/src/lib/flow-codegen.js');
+  const { lintFlowScript } = await import('/src/lib/flowscript-lint.js');
+  const { validateDesign } = await import('/src/lib/design-schema.js');
+  eq([pickTranslation({ de: 'A', 'pt-BR': 'B' }, 'de'), pickTranslation({ de: 'A' }, 'de-AT'), pickTranslation({ 'pt-BR': 'B' }, 'pt'), pickTranslation({ de: 'A' }, 'fr')], ['A', 'A', 'B', null]);
+  const d = JSON.parse(JSON.stringify(design));
+  d.body.elements.push({ id: 'zt1', type: 'text', value: "'Delivery note'", translations: { de: 'Lieferhinweis', sv: 'Leveransnotering' } });
+  eq(validateDesign(d), []);
+  const tpl = buildTemplate(d, shape);
+  eq(tpl.warnings, []);
+  for (const [lang, want] of [['de', 'Lieferhinweis'], ['sv-SE', 'Leveransnotering'], ['fr', 'Delivery note'], ['en', 'Delivery note']]) {
+    const got = runTemplate(tpl, doc, { locale: 'en-US', lang });
+    ok(got.includes(want), `${lang}: ${want}`);
+    eq(textOf(got), textOf(exportConnect(d, data, { locale: 'en-US', lang }).html));
+  }
+  const code = generateReportsModule([{ reportId: 'DEMO_INVOICE_REP', layoutName: '', name: 'Demo', tpl, packed: '' }], { generatedAt: 'x' });
+  eq(lintFlowScript(code), []);
+  ok(code.includes('rdTr(c.lang, [{ c: "de", t: "Lieferhinweis" }, { c: "sv", t: "Leveransnotering" }]'), 'rdTr im Code');
+  ok(/function renderWith\(reportKey: text, layoutName: text, xmlText: text, locale: text, language: text,/.test(code), 'renderWith mit language');
+});

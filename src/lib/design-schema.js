@@ -112,7 +112,8 @@ export const DESIGN_SCHEMA = {
         value: { anyOf: [EXPR, { type: 'null' }], description: "Ausdruck; fester Text als Literal: 'Text'." },
         xpath: { type: 'string', description: 'Nicht umgesetzter XPath-Wert aus dem Import.' },
         format: { $ref: '#/$defs/format' },
-        rule: { $ref: '#/$defs/rule' }
+        rule: { $ref: '#/$defs/rule' },
+        translations: { type: 'object', description: 'Eigene Übersetzungen des festen Texts je IFS-Sprachcode, z. B. { "de": "Lieferhinweis" }.', additionalProperties: { type: 'string' } }
       }
     },
     cond: { type: 'object', required: ['field', 'op'], additionalProperties: false, properties: { field: { type: 'string' }, op: { enum: ['empty', 'notEmpty', 'eq', 'ne', 'gt', 'lt', 'contains', 'starts'] }, value: { type: 'string' } } },

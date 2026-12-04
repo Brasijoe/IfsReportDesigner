@@ -279,7 +279,7 @@ $('rt-test').addEventListener('click', (e) => busy(e.currentTarget, async () => 
     const job = await loadJob().catch(() => null);
     if (!job || !job.reportId || !job.xml) throw new Error('Kein Report-XML vorhanden. Im Designer „Mit echten Daten füllen“ (Druck auf NO_PRINTOUT).');
     const gw = ((await prefs()).gatewayLayouts || {})[job.reportId];
-    const test = { reportKey: job.reportId, layoutName: gw ?? (job.layoutExternal ? job.layoutName : ''), locale: job.numberFormatting || 'en-US', xml: job.xml };
+    const test = { reportKey: job.reportId, layoutName: gw ?? (job.layoutExternal ? job.layoutName : ''), locale: job.numberFormatting || 'en-US', lang: job.langCode || 'en', xml: job.xml };
     const r = await createRuntimeTestApp({ flow, orgId: state.orgId, packageId: $('f-pkg').value, name: `RD Test – Laufzeit ${job.reportId} ${stamp()}`, test, ifsConnector, fileSystemConnector, userId: state.userId });
     const box = document.createElement('div');
     box.append(`Test-App „${r.name}“ angelegt und gespeichert (${r.steps} Steps, zurückgelesen, nicht committet).${job.xmlKind === 'data' ? ' Hinweis: nur Daten-XML ohne Beschriftungen.' : ''} Im Designer öffnen, committen und starten. `);

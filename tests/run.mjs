@@ -253,6 +253,7 @@ try {
         if (dup.length) throw new Error('doppelte IDs nach Einfügen: ' + dup.join(', '));
         await designer.keyboard.press('Control+z');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 3);
+        await designer.waitForFunction(() => !/Eingefügt/.test(document.getElementById('ed-status').textContent), null, { timeout: 4000 }).catch(async () => { throw new Error('Status bleibt: ' + JSON.stringify(await designer.evaluate(() => ({ t: document.getElementById('ed-status').textContent, n: document.getElementById('ed-status').dataset.note })))); });
         if (!/Gewählt/.test(selBefore)) throw new Error('kein Element gewählt: ' + selBefore);
         await designer.click('#ed-delete');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
@@ -318,7 +319,28 @@ try {
         await designer.click('#extra-list .x-item .tb-del >> nth=0');
         await designer.waitForFunction(() => !window.__rd.S.design.extraFields);
         await designer.click('#extra-dlg .dlg-head button');
-        await designer.screenshot({ path: path.join(OUT, 'dbg-x2.png') });
+      });
+      await step('Übersetzungen: fester Text bekommt Sprachen per Code-Suche', async () => {
+        await designer.click('#ed-add-text');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Neuer Text'));
+        await designer.click('.tabs [data-tab="inspect"]');
+        await designer.waitForSelector('#inspect .tr-add input');
+        await designer.fill('#inspect .tr-add input', 'deut');
+        await designer.waitForTimeout(50);
+        await designer.press('#inspect .tr-add input', 'ArrowDown');
+        await designer.press('#inspect .tr-add input', 'Enter');
+        await designer.waitForSelector('#inspect .tr-row input');
+        await designer.fill('#inspect .tr-row input', 'Neuer Text (DE)');
+        await designer.press('#inspect .tr-row input', 'Tab');
+        // eigener Code per Enter
+        await designer.fill('#inspect .tr-add input', 'de-AT');
+        await designer.press('#inspect .tr-add input', 'Enter');
+        await designer.waitForFunction(() => document.querySelectorAll('#inspect .tr-row').length === 2);
+        const tr = await designer.evaluate(() => { const S = window.__rd.S; return S.index.get(S.sel).el.translations; });
+        if (!tr || tr.de !== 'Neuer Text (DE)' || !('de-AT' in tr)) throw new Error(JSON.stringify(tr));
+        await designer.screenshot({ path: path.join(OUT, '22-uebersetzungen.png') });
+        await designer.click('#ed-delete');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Neuer Text'));
       });
       const dragField = async (filter, rowText, toX, toY, during) => {
         await designer.click('.tabs [data-tab="fields"]');

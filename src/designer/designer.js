@@ -19,6 +19,7 @@ import { insertAbs } from '../lib/arrange.js';
 import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js';
 import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
 import { autoEnhanceSelects, createCombobox } from '../ui/combobox.js';
+import { LANGUAGE_CODES, LANG_RE } from '../lib/translations.js';
 import { levelsOf, levelsOfJson, levelLabel, suggestKeys, checkExtra, jsonWithExtras } from '../lib/extra-fields.js';
 import { saveJob } from '../lib/job.js';
 import { initI18n } from '../ui/i18n.js';
@@ -267,6 +268,15 @@ $('t-lang').addEventListener('change', async () => {
   autoFetchLabels();
 });
 $('lbl-fetch').addEventListener('click', () => fetchLabels(false));
+// Datenquelle in IFS geändert: Schema und Layout neu lesen, Arbeitskopie bleibt
+$('src-reload').addEventListener('click', async () => {
+  if (!S.job) return;
+  clearTimeout(saveTimer);
+  if (savePending && S.design) { savePending = false; await dstore.setWork(S.job.reportId, S.job.layoutName, S.design); }
+  setOptOpen(false);
+  await loadAll(S.job);
+  msg('ok', 'Schema und Layout neu aus IFS gelesen. Neue Felder stehen in der Feldliste.');
+});
 const autoTried = new Set();
 const NON_DEFAULT = { src: 'design', data: 'ifs', cond: 'apply', page: 'first' };
 function syncOptDot() {
@@ -466,7 +476,7 @@ function renderDesign(data) {
     updateEditBar();
     return;
   }
-  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', conditions: prefs.cond, markLabels: S.labelState === 'placeholder' });
+  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', lang: S.lang || (S.job && S.job.langCode) || 'en', conditions: prefs.cond, markLabels: S.labelState === 'placeholder' });
   const t0 = performance.now();
   try {
     paper.appendChild(r.render(S.design, S.dataJson, { pageType: prefs.page }));
@@ -1703,6 +1713,7 @@ function showProps() {
       area: true, check: exprCheck(true), list: 'dl-paths',
       tip: "Datenfeld wie data.ORDER_NO, Text in Hochkommas 'Text', Funktionen wie concat(a, ' ', b), count(liste), if(bedingung, a, b). Tab „Felder“ fügt Pfade per Klick ein."
     }));
+    if (isFixedText(e)) form.append(translationsEditor(e, change));
     form.append(formatEditor(e, change));
   }
   if (e.type === 'image') {
@@ -1737,6 +1748,39 @@ function showProps() {
     else form.append(input('Linie', (e.style && e.style.borderTop) || '', (v) => change((x) => { x.style = x.style || {}; x.style.borderTop = v.trim() || '0.5pt solid #000000'; }), { placeholder: '0.5pt solid #000000' }));
   }
   box.append(form);
+}
+
+// ---------- Übersetzungen eigener Texte ----------
+function isFixedText(e) {
+  if (e.rule) return false;
+  try { const a = parse(e.value || "''"); return a.k === 'lit' && typeof a.v === 'string'; } catch { return false; }
+}
+function translationsEditor(e, change) {
+  const box = el('div', { class: 'tr-box' });
+  const tr = e.translations || {};
+  const lang = S.lang || (S.job && S.job.langCode) || 'en';
+  box.append(el('div', { class: 'label' }, 'Übersetzungen', el('span', { class: 'info-tip', tabindex: '0' }, el('span', { class: 'tip' }, 'Fester Text in weiteren Sprachen. Im PDF gilt die Sprache des Reports (Gateway-Parameter language); in der Vorschau die Sprache unter „Vorschau-Optionen“. Ohne Übersetzung erscheint der Grundtext.'))));
+  const codes = Object.keys(tr);
+  for (const c of codes) {
+    box.append(el('div', { class: 'tr-row' + (c.toLowerCase() === String(lang).toLowerCase() ? ' on' : '') },
+      el('span', { class: 'pill mono', title: (LANGUAGE_CODES.find(([k]) => k === c) || [])[1] || c }, c),
+      el('input', { type: 'text', value: tr[c], 'aria-label': `Übersetzung ${c}`, onchange: (ev) => change((x) => { x.translations = { ...(x.translations || {}), [c]: ev.target.value }; }) }),
+      el('button', { type: 'button', class: 'tb tb-del', title: `Übersetzung ${c} löschen`, 'aria-label': `Übersetzung ${c} löschen`, onclick: () => change((x) => { delete x.translations[c]; if (!Object.keys(x.translations).length) delete x.translations; }) }, '🗑')));
+  }
+  const host = el('div', { class: 'tr-add' });
+  box.append(host);
+  const items = LANGUAGE_CODES.filter(([k]) => !codes.includes(k)).map(([k, n]) => ({ value: k, label: `${k} – ${n}`, sub: '' }));
+  const cb = createCombobox(host, {
+    placeholder: 'Sprache hinzufügen (Code suchen) …',
+    items,
+    onSelect: (it) => change((x) => { x.translations = { ...(x.translations || {}), [it.value]: (x.translations || {})[it.value] ?? '' }; })
+  });
+  // Eigener Code (z. B. „de-AT“): Enter im Suchfeld
+  cb.input.addEventListener('keydown', (ev) => {
+    const v = cb.input.value.trim();
+    if (ev.key === 'Enter' && LANG_RE.test(v) && !items.some((i) => i.value === v)) { ev.preventDefault(); change((x) => { x.translations = { ...(x.translations || {}), [v]: '' }; }); }
+  });
+  return box;
 }
 
 function boxEditor(e, entry, change) {
@@ -2171,7 +2215,7 @@ async function buildExport() {
     const blob = /^image\//.test(got.blob.type) || !mime ? got.blob : new Blob([got.blob], { type: mime });
     images.set(name.toLowerCase(), await blobToDataUrl(blob));
   }
-  const r = exportConnect(S.design, S.dataJson, { locale: prefs.locale || 'en-US', pageType: prefs.page, images, title: S.job.reportTitle || S.job.reportId });
+  const r = exportConnect(S.design, S.dataJson, { locale: prefs.locale || 'en-US', lang: S.lang || (S.job && S.job.langCode) || 'en', pageType: prefs.page, images, title: S.job.reportTitle || S.job.reportId });
   r.flow = flowScriptCall(r, { fileName: `${S.job.reportId}.pdf` });
   r.full = withInlineCss(r.html, r.css);
   return r;

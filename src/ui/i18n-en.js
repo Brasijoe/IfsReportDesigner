@@ -11,6 +11,12 @@ export const EN = {
   'Speichern': 'Save',
   'Laden': 'Load',
   'Löschen': 'Delete',
+  'Übersetzungen': 'Translations',
+  'Fester Text in weiteren Sprachen. Im PDF gilt die Sprache des Reports (Gateway-Parameter language); in der Vorschau die Sprache unter „Vorschau-Optionen“. Ohne Übersetzung erscheint der Grundtext.': 'Fixed text in other languages. The PDF uses the report language (gateway parameter language); the preview uses the language under “Preview options”. Without a translation the base text is shown.',
+  'Sprache hinzufügen (Code suchen) …': 'Add language (search code) …',
+  'Neu aus IFS laden': 'Reload from IFS',
+  'Schema (.xsd) und Layout neu aus IFS lesen, z. B. nach einer Änderung der Datenquelle in IFS. Das Design (Arbeitskopie) bleibt.': 'Re-read schema (.xsd) and layout from IFS, e.g. after the data source changed in IFS. The design (work copy) is kept.',
+  'Schema und Layout neu aus IFS gelesen. Neue Felder stehen in der Feldliste.': 'Schema and layout re-read from IFS. New fields are in the field list.',
   '+ Zusatzfeld': '+ Extra field',
   'Felder anlegen, die IFS im Report-XML nicht liefert (Platzhalter bis zur Zuordnung in Flow)': 'Add fields that IFS does not deliver in the report XML (placeholder until mapped in Flow)',
   'Zusatzfelder': 'Extra fields',
@@ -446,6 +452,8 @@ export const EN = {
 
 // Texte mit eingesetzten Werten: [Muster, Ersetzung]
 export const EN_PATTERNS = [
+  [/^Übersetzung (\S+) löschen$/, (t, c) => `Delete translation ${c}`],
+  [/^Übersetzung (\S+)$/, (t, c) => `Translation ${c}`],
   [/^Zusatzfeld (\S+) bearbeiten$/, (t, n) => `Edit extra field ${n}`],
   [/^(\S+) übernommen\. Steht in der Feldliste unter (.+) und lässt sich wie jedes Feld ziehen oder binden\.$/, (t, n, l) => `${n} applied. It is in the field list under ${l.replace('Kopf (data)', 'Header (data)').replace('(Liste, je Zeile)', '(list, per row)')} and can be dragged or bound like any field.`],
   [/^Schlüssel: (.*) · Platzhalter: (.*)$/, (t, k, p) => `Keys: ${k} · Placeholder: ${p === '(leer)' ? '(empty)' : p}`],
