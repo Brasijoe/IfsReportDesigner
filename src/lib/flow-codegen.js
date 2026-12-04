@@ -12,7 +12,7 @@ import { createFlowBuilder, verbatim } from './flow-elements.js';
 
 export const MODULE_REPORTS = 'RdReports';
 export const MODULE_GATEWAY = 'RdGateway';
-export const GENERATOR_VERSION = 3;
+export const GENERATOR_VERSION = 4;
 /** Seitentrenner für convertHtmlToPdf (page-break-before/after wirken dort nicht). */
 export const PAGE_BREAK = '<pagebreak />';
 
@@ -49,6 +49,7 @@ function E(x) {
     case 'sec': return x.name === 'none' ? 'take(c.data, 0)' : `c.${x.name}`;
     case 'item': return x.v.startsWith('f') ? `[${x.v}]` : x.v;
     case 'kids': return `rdKids(${E(x.base)}, "${ident(x.name)}")`;
+    case 'extra': return `rdExtra(c.extra, ${E(x.base)}, "${ident(x.name)}", [${x.keys.map((k) => `"${ident(k)}"`).join(', ')}], ${vs(x.ph)})`;
     case 'idx': return `take(skip(${E(x.base)}, ${x.i}), 1)`;
     case 'filter': return `${E(x.base)}.filter(${x.v} => ${E(x.pred)})`;
     case 'var': return `rdVar(c.vars, ${vs(x.name)})`;
@@ -141,7 +142,8 @@ const HELPERS = String.raw`open XML;
 open Seq;
 
 type RdImage = { name: text, dataUrl: text };
-type RdCtx = { data: Element*, labels: Element*, info: Element*, params: Element*, vars: Element*, locale: text, images: RdImage*, page: number, pages: number, rows: Element* };
+type RdExtra = { field: text, key: text, value: text };
+type RdCtx = { data: Element*, labels: Element*, info: Element*, params: Element*, vars: Element*, locale: text, images: RdImage*, page: number, pages: number, rows: Element*, extra: RdExtra* };
 type RdResult = { html: text, pages: text*, css: text, pageSize: text, pageOrientation: text, pageWidth: number, pageHeight: number, marginTop: number, marginBottom: number, marginLeft: number, marginRight: number, warnings: text };
 
 private function rdKids(ns: Element*, n: text): Element* => flatten(ns.map(e => e.getNamedChildren(n)));
@@ -258,10 +260,25 @@ private function rdImg(images: RdImage*, names: text*, w: text, h: text): text {
 
 private function rdSec(root: Element, n: text): Element* => root.getNamedChildren(n);
 
-private function rdContext(xmlText: text, reportId: text, locale: text, images: RdImage*): RdCtx {
+/** Zusatzfelder: Schlüssel einer Zeile ("ORDER_NO=1;LINE_NO=2") und zugeordneter Wert (sonst Platzhalter). */
+private function rdKey(base: Element*, keys: text*): text => join(keys.map(k => k & "=" & rdText(rdKids(base, k))), ";");
+private function rdExtra(xs: RdExtra*, base: Element*, name: text, keys: text*, ph: text): text {
+    let own = rdKids(base, name);
+    if count(own) > 0 {
+        return rdText(own);
+    }
+    let k = rdKey(base, keys);
+    let hits = xs.filter(x => x.field = name and x.key = k);
+    if count(hits) = 0 {
+        return ph;
+    }
+    return first(hits).value;
+}
+
+private function rdContext(xmlText: text, reportId: text, locale: text, images: RdImage*, extra: RdExtra*): RdCtx {
     let root = parse(xmlText).root;
     if right(root.name.localName, 8) != "_REQUEST" {
-        return { data: [root], labels: rdSec(root, "#"), info: rdSec(root, "#"), params: rdSec(root, "#"), vars: rdSec(root, "#"), locale: locale, images: images, page: 1, pages: 1, rows: rdSec(root, "#") };
+        return { data: [root], labels: rdSec(root, "#"), info: rdSec(root, "#"), params: rdSec(root, "#"), vars: rdSec(root, "#"), locale: locale, images: images, page: 1, pages: 1, rows: rdSec(root, "#"), extra: extra };
     }
     return {
         data: rdSec(root, reportId),
@@ -269,7 +286,7 @@ private function rdContext(xmlText: text, reportId: text, locale: text, images: 
         info: rdSec(root, "PROCESSING_INFO"),
         params: rdSec(root, reportId & "_DATA_ASSEMBLY_PARAMETERS"),
         vars: rdSec(root, reportId & "_ARCHIVE_VARIABLES"),
-        locale: locale, images: images, page: 1, pages: 1, rows: rdSec(root, "#")
+        locale: locale, images: images, page: 1, pages: 1, rows: rdSec(root, "#"), extra: extra
     };
 }
 
@@ -337,6 +354,8 @@ function reportFunctions(entry, n) {
         warnings: ${vs((tpl.warnings || []).join(' | '))}
     }`;
   textFn(`${fn}_img`, imgOnly(tpl.body), out);
+  const ex = tpl.extras || [];
+  out.push(`private function ${fn}_extra(c: RdCtx): RdExtra* => ${ex.length ? `flatten([${ex.map((x) => `\r\n    ${E(x.src)}.map(e => { field: "${ident(x.name)}", key: rdKey([e], [${x.keys.map((k) => `"${ident(k)}"`).join(', ')}]), value: ${vs(x.ph)} })`).join(',')}\r\n])` : '[]'};\r\n`);
   const pg = tpl.paged;
   if (!pg) {
     textFn(`${fn}_body`, tpl.body, out);
@@ -393,6 +412,9 @@ export function generateReportsModule(entries, { generatedAt = new Date().toISOS
     `IFS Report Designer – erzeugter Code (Generator v${GENERATOR_VERSION}, ${generatedAt}).`,
     'Nicht von Hand ändern: Die Extension erzeugt dieses Modul aus den Designs neu.',
     'Aufruf: RdReports.render(reportKey, layoutName, xmlText, locale, images) -> RdResult (html = ganzes Dokument, Seiten mit <pagebreak /> getrennt)',
+    '        RdReports.renderWith(..., extra) -> wie render, mit zugeordneten Zusatzfeldern (RdExtra*)',
+    '        RdReports.extraKeys(reportKey, layoutName, xmlText) -> Zusatzfelder je Zeile { field, key, value = Platzhalter } zum Zuordnen',
+    '        RdReports.keyValue(key, "ORDER_NO") -> ein Schlüsselwert aus key',
     '        RdReports.images(reportKey, layoutName, xmlText) -> Bildnamen für RdGateway.getImages',
     ...entries.map((e) => `rd-design ${e.reportId} ${e.layoutName || '*'} ${e.name || ''}`.trim()),
     '*/',
@@ -401,14 +423,34 @@ export function generateReportsModule(entries, { generatedAt = new Date().toISOS
   ].join('\r\n');
   const fns = entries.map((e, i) => reportFunctions(e, i + 1)).join('\r\n');
   const dispatch = [
-    'function render(reportKey: text, layoutName: text, xmlText: text, locale: text, images: RdImage*) {',
-    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return rd${i + 1}(rdContext(xmlText, "${ident(e.reportId)}", locale, images));\r\n    }`),
+    '/** Wie render, mit zugeordneten Zusatzfeldern (Zeilen aus extraKeys, value gesetzt). */',
+    'function renderWith(reportKey: text, layoutName: text, xmlText: text, locale: text, images: RdImage*, extra: RdExtra*) {',
+    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return rd${i + 1}(rdContext(xmlText, "${ident(e.reportId)}", locale, images, extra));\r\n    }`),
     '    return rdMissing(reportKey, layoutName);',
+    '}',
+    '',
+    '/** Bleibt unverändert für bestehende Laufzeit-Flows: Zusatzfelder zeigen ihren Platzhalter. */',
+    'function render(reportKey: text, layoutName: text, xmlText: text, locale: text, images: RdImage*) => renderWith(reportKey, layoutName, xmlText, locale, images, []);',
+    '',
+    '/** Zusatzfelder (nicht im IFS-XML) je Zeile ihrer Ebene, mit Platzhalter. Im Laufzeit-Flow value zuordnen. */',
+    'function extraKeys(reportKey: text, layoutName: text, xmlText: text): RdExtra* {',
+    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return rd${i + 1}_extra(rdContext(xmlText, "${ident(e.reportId)}", "en-US", [], []));\r\n    }`),
+    '    return [];',
+    '}',
+    '',
+    '/** Ein Schlüsselwert aus einem Zusatzfeld-Schlüssel: keyValue("ORDER_NO=1;LINE_NO=2", "LINE_NO") = "2". */',
+    'function keyValue(key: text, name: text): text {',
+    '    let hits = split(key, ";").filter(p => left(p, len(name) + 1) = name & "=");',
+    '    if count(hits) = 0 {',
+    '        return "";',
+    '    }',
+    '    let p = first(hits);',
+    '    return mid(p, len(name) + 1, len(p) - len(name) - 1);',
     '}',
     '',
     '/** Bildnamen (Logos), die der Report für dieses XML braucht. Dateien holt RdGateway.getImages. */',
     'function images(reportKey: text, layoutName: text, xmlText: text): text* {',
-    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return split(rd${i + 1}_img(rdContext(xmlText, "${ident(e.reportId)}", "en-US", [])), "|").filter(n => n != "");\r\n    }`),
+    ...entries.map((e, i) => `    if reportKey = "${ident(e.reportId)}"${e.layoutName ? ` and layoutName = ${vs(e.layoutName)}` : ''} {\r\n        return split(rd${i + 1}_img(rdContext(xmlText, "${ident(e.reportId)}", "en-US", [], [])), "|").filter(n => n != "");\r\n    }`),
     '    return [];',
     '}',
     '',
@@ -583,17 +625,26 @@ export const GATEWAY_PARAMS = '{\r\n    traceId: text,\r\n    reportKey: text,\r
 const RUNTIME_SRC = { reportKey: 'reportKey', layoutName: 'layoutName', xml: 'reportXml', locale: 'isNullOrEmpty(numberFormatting, language)', fileName: 'reportKey & "_" & str(dataKey) & ".pdf"' };
 const TEST_SRC = { reportKey: 'rdTest.reportKey', layoutName: 'rdTest.layoutName', xml: 'rdTest.xml', locale: 'rdTest.locale', fileName: 'rdTest.reportKey & "_Test.pdf"' };
 
-/** Logos holen → HTML bauen → PDF rendern (gleich für Laufzeit-Flow und Test-App). Liefert den PDF-Step. */
+/** Logos holen → Zusatzfelder zuordnen → HTML bauen → PDF rendern (gleich für Laufzeit-Flow und Test-App). Liefert den PDF-Step. */
 function reportSteps(f, { after, ifsConnector, fileSystemConnector, src }) {
   const imgs = f.script('Logos holen', 'reportImages', [
     '// Bildnamen aus dem XML (laut Design), Dateien aus IFS ReportImagesHandling.',
     `let names = RdReports.images(${src.reportKey}, ${src.layoutName}, ${src.xml});`,
     `return RdGateway.getImages(${src.reportKey}, names);`
   ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Logos werden geholt …', after });
+  const extra = f.script('Zusatzfelder zuordnen', 'reportExtra', [
+    '// Zusatzfelder aus dem Designer (nicht im IFS-XML). Je Zeile ihrer Ebene: field, key, value (= Platzhalter).',
+    '// key enthält die Schlüssel der Ebene, z. B. "ORDER_NO=1;LINE_NO=2"; einzelne Werte mit RdReports.keyValue(x.key, "LINE_NO").',
+    '// Hier die Werte zuordnen (dieser Schritt hat den IFS-Connector), z. B.:',
+    '//   return rows.map(x => x with { value: case when x.field = "MEIN_FELD" then "..." else x.value end });',
+    '// Ohne Zuordnung erscheint im PDF der Platzhalter.',
+    `let rows = RdReports.extraKeys(${src.reportKey}, ${src.layoutName}, ${src.xml});`,
+    'return rows;'
+  ].join('\r\n'), { connector: ifsConnector, loadingMessage: 'Zusatzfelder werden zugeordnet …', after: imgs });
   const html = f.script('HTML bauen', 'report', [
     '// Design aus dem Modul RdReports (in der Extension veröffentlicht). html = ganzes Dokument.',
-    `return RdReports.render(${src.reportKey}, ${src.layoutName}, ${src.xml}, ${src.locale}, reportImages);`
-  ].join('\r\n'), { after: imgs });
+    `return RdReports.renderWith(${src.reportKey}, ${src.layoutName}, ${src.xml}, ${src.locale}, reportImages, reportExtra);`
+  ].join('\r\n'), { after: extra });
   return f.script('PDF rendern', 'pdf', [
     'open FileSystem;',
     '',

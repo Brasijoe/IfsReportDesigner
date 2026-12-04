@@ -18,7 +18,8 @@ import { snapRect } from '../lib/snap.js';
 import { insertAbs } from '../lib/arrange.js';
 import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js';
 import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
-import { autoEnhanceSelects } from '../ui/combobox.js';
+import { autoEnhanceSelects, createCombobox } from '../ui/combobox.js';
+import { levelsOf, levelsOfJson, levelLabel, suggestKeys, checkExtra, jsonWithExtras } from '../lib/extra-fields.js';
 import { saveJob } from '../lib/job.js';
 import { initI18n } from '../ui/i18n.js';
 initI18n(); // Sprachumschaltung DE/EN (Flaggen in der Kopfzeile)
@@ -416,7 +417,7 @@ function render() {
     return;
   }
   S.xmlDoc = data.doc;
-  S.dataJson = xmlToJson(data.doc, S.shape);
+  S.dataJson = jsonWithExtras(xmlToJson(data.doc, S.shape), S.design && S.design.extraFields);
   applyLabels();
   showData();
   paper.style.zoom = prefs.zoom / 100;
@@ -811,7 +812,7 @@ function setStatusNote(t) {
   st.dataset.note = t;
   st.textContent = t;
   clearTimeout(setStatusNote.timer);
-  setStatusNote.timer = setTimeout(() => { if (st.dataset.note === t) { delete st.dataset.note; render(); } }, 1800);
+  setStatusNote.timer = setTimeout(() => { if (st.dataset.note === t) { delete st.dataset.note; updateEditBar(); } }, 1800);
 }
 
 function addElement(kind, preset = null) {
@@ -1869,6 +1870,7 @@ function renderFields() {
   for (const f of idx.fields.slice(0, 1500)) dl.append(el('option', { value: bindPath(f.path, scopes), label: `${f.name} · ${f.sample || '–'}` }));
 
   const canDrag = prefs.src === 'design' && !!S.design;
+  const extraPaths = new Set(((S.design && S.design.extraFields) || []).map((x) => `${x.level}.${x.name}`));
   box.append(el('div', { class: 'fhead' },
     el('label', { class: 'check', title: 'Beim Hineinziehen links eine Beschriftung (aus IFS) mit anlegen. Gilt nicht in Tabellenzellen.' }, el('input', { type: 'checkbox', checked: !!prefs.withLabel, onchange: (ev) => { prefs.withLabel = ev.target.checked; savePrefs(); } }), el('span', {}, 'Mit Beschriftung einfügen')),
     S.picked && S.picked.size ? el('button', { type: 'button', class: 'secondary mini', onclick: () => { S.picked.clear(); renderFields(); } }, `${S.picked.size} gewählt · aufheben`) : null),
@@ -1897,7 +1899,7 @@ function renderFields() {
       if (++shown > 600) break;
       const expr = bindPath(f.path, scopes);
       det.append(el('div', {
-        class: 'fieldrow' + (f.list ? ' list' : '') + (bindable ? ' bindable' : '') + (S.picked && S.picked.has(f.path) ? ' picked' : ''),
+        class: 'fieldrow' + (f.list ? ' list' : '') + (bindable ? ' bindable' : '') + (S.picked && S.picked.has(f.path) ? ' picked' : '') + (extraPaths.has(f.path) ? ' extra' : ''),
         title: f.key + (f.sample ? `\nBeispiel: ${f.sample}` : '') + (canDrag ? '\nIns Layout ziehen' : '') + (bindable ? '\nKlick: in das gewählte Element' : ''),
         draggable: canDrag,
         ondragstart: (ev) => {
@@ -1929,6 +1931,99 @@ function renderFields() {
   if (!shown) box.append(el('div', { class: 'small muted' }, 'Kein Feld gefunden.'));
 }
 $('fields-filter').addEventListener('input', renderFields);
+
+// ---------- Zusatzfelder (Daten, die IFS nicht liefert) ----------
+const X = { levels: [], edit: null, combo: null, keys: new Set() };
+function extraLevels() {
+  const lv = S.shape ? levelsOf(S.shape) : levelsOfJson(S.dataJson);
+  return lv;
+}
+function renderExtraList() {
+  const box = $('extra-list');
+  box.innerHTML = '';
+  const list = (S.design && S.design.extraFields) || [];
+  if (!list.length) { box.append(el('div', { class: 'small muted' }, 'Noch keine Zusatzfelder.')); return; }
+  list.forEach((x, i) => box.append(el('div', { class: 'x-item' + (X.edit === i ? ' on' : '') },
+    el('div', { class: 'grow' },
+      el('div', {}, el('b', {}, x.name), ' · ', levelLabel(x.level)),
+      el('div', { class: 'small muted' }, `Schlüssel: ${(x.keys || []).join(', ') || '–'} · Platzhalter: ${x.placeholder || '(leer)'}`)),
+    el('button', { type: 'button', class: 'secondary mini', onclick: () => editExtra(i) }, 'Bearbeiten'),
+    el('button', { type: 'button', class: 'tb tb-del', title: 'Zusatzfeld löschen', 'aria-label': 'Zusatzfeld löschen', onclick: () => {
+      commit((d) => { d.extraFields.splice(i, 1); if (!d.extraFields.length) delete d.extraFields; });
+      X.edit = null;
+      renderExtraList();
+      editExtra(null);
+    } }, '🗑'))));
+}
+function renderKeys() {
+  const lv = X.levels.find((l) => l.path === (X.combo.value || {}).value);
+  const box = $('x-keys');
+  box.innerHTML = '';
+  if (!lv) { box.append(el('span', { class: 'small muted' }, 'Erst eine Ebene wählen.')); return; }
+  const q = $('x-keys-filter').value.trim().toLowerCase();
+  const fields = lv.fields.filter((f) => !q || f.toLowerCase().includes(q) || X.keys.has(f));
+  if (!fields.length) box.append(el('span', { class: 'small muted' }, 'Kein Feld gefunden.'));
+  for (const f of fields) box.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: X.keys.has(f), onchange: (ev) => { if (ev.target.checked) X.keys.add(f); else X.keys.delete(f); } }), el('span', {}, f)));
+}
+function setLevel(path, keys) {
+  const lv = X.levels.find((l) => l.path === path);
+  X.combo.setValue(lv ? { value: lv.path, label: levelLabel(lv.path) } : null);
+  X.keys = new Set(keys || (lv && lv.path !== 'data' ? suggestKeys(lv.fields) : []));
+  $('x-keys-filter').value = '';
+  renderKeys();
+}
+function editExtra(i) {
+  X.edit = i;
+  const x = i === null ? null : S.design.extraFields[i];
+  $('x-title').textContent = x ? `Zusatzfeld ${x.name} bearbeiten` : 'Neues Zusatzfeld';
+  $('x-name').value = x ? x.name : '';
+  $('x-ph').value = x ? x.placeholder || '' : '';
+  $('x-msg').innerHTML = '';
+  // Vorschlag: Ebene des gewählten Elements (Tabellenzeile) oder Kopf
+  let lvPath = x ? x.level : 'data';
+  if (!x && S.sel && S.newR) {
+    const scopes = (S.newR.registry.get(S.sel) || {}).scopes || [];
+    const top = scopes[scopes.length - 1];
+    if (top && top.path) lvPath = top.path.endsWith('[]') ? top.path : top.path + '[]';
+  }
+  setLevel(lvPath, x ? x.keys : null);
+  renderExtraList();
+}
+function openExtra() {
+  if (!S.design) return msg('warn', 'Zusatzfelder gibt es nur im Design.');
+  X.levels = extraLevels();
+  if (!X.combo) {
+    X.combo = createCombobox($('x-level'), { placeholder: 'Ebene suchen …', items: [], onSelect: (it) => setLevel(it.value, null) });
+  }
+  X.combo.setItems(X.levels.map((l) => ({ value: l.path, label: levelLabel(l.path), sub: `${l.fields.length} Felder` })));
+  editExtra(null);
+  $('extra-dlg').showModal();
+  $('x-name').focus();
+}
+$('extra-open').addEventListener('click', openExtra);
+$('x-keys-filter').addEventListener('input', renderKeys);
+$('x-new').addEventListener('click', () => editExtra(null));
+$('x-save').addEventListener('click', () => {
+  const lv = X.combo.value;
+  const x = { name: $('x-name').value.trim(), level: lv ? lv.value : '', keys: [...X.keys], placeholder: $('x-ph').value };
+  if (!x.level) { $('x-msg').innerHTML = '<div class="msg error small">Ebene wählen.</div>'; return; }
+  const lvl = X.levels.find((l) => l.path === x.level);
+  if (lvl) x.keys = lvl.fields.filter((f) => X.keys.has(f)); // Reihenfolge wie im XML
+  const others = ((S.design.extraFields) || []).filter((_, i) => i !== X.edit);
+  const err = checkExtra(x, { shape: S.shape, others });
+  if (err) { $('x-msg').innerHTML = ''; $('x-msg').append(el('div', { class: 'msg error small' }, err)); return; }
+  if (!x.placeholder) delete x.placeholder;
+  const at = X.edit;
+  commit((d) => {
+    d.extraFields = d.extraFields || [];
+    if (at === null) d.extraFields.push(x);
+    else d.extraFields[at] = x;
+  });
+  $('x-msg').innerHTML = '';
+  $('x-msg').append(el('div', { class: 'msg ok small' }, `${x.name} übernommen. Steht in der Feldliste unter ${levelLabel(x.level)} und lässt sich wie jedes Feld ziehen oder binden.`));
+  X.edit = S.design.extraFields.findIndex((y) => y.name === x.name && y.level === x.level);
+  renderExtraList();
+});
 
 // ---------- Daten-Tab ----------
 function showData() {

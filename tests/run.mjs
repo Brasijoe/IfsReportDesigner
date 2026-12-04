@@ -258,6 +258,68 @@ try {
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
         await designer.fill('#fields-filter', '');
       });
+      await step('Zusatzfelder: anlegen (Ebene, Schlüssel, Platzhalter), in Feldliste, binden, Vorschau', async () => {
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.click('#extra-open');
+        await designer.waitForSelector('#extra-dlg[open]');
+        // Listen-Ebene: Schlüssel werden vorgeschlagen oder gewählt
+        await designer.fill('#x-name', 'X_LINE_NOTE');
+        await designer.click('#x-level input');
+        await designer.fill('#x-level input', 'je Zeile');
+        await designer.waitForTimeout(50);
+        await designer.press('#x-level input', 'ArrowDown');
+        await designer.press('#x-level input', 'Enter');
+        await designer.waitForFunction(() => document.querySelectorAll('#x-keys input').length > 0);
+        if (!(await designer.$$eval('#x-keys input:checked', (n) => n.length))) await designer.click('#x-keys input >> nth=0');
+        await designer.fill('#x-ph', '[Zeilennotiz]');
+        await designer.click('#x-save');
+        await designer.waitForSelector('#x-msg .msg.ok');
+        // Kopf-Ebene: ohne Schlüssel
+        await designer.click('#x-new');
+        await designer.fill('#x-name', 'X_HEAD_NOTE');
+        await designer.click('#x-level input');
+        await designer.fill('#x-level input', 'Kopf');
+        await designer.waitForTimeout(50);
+        await designer.press('#x-level input', 'ArrowDown');
+        await designer.press('#x-level input', 'Enter');
+        await designer.fill('#x-ph', '[Kopfnotiz]');
+        await designer.click('#x-save');
+        await designer.waitForSelector('#x-msg .msg.ok');
+        // Doppelter Name wird abgelehnt
+        await designer.click('#x-new');
+        await designer.fill('#x-name', 'X_HEAD_NOTE');
+        await designer.click('#x-level input');
+        await designer.fill('#x-level input', 'Kopf');
+        await designer.waitForTimeout(50);
+        await designer.press('#x-level input', 'ArrowDown');
+        await designer.press('#x-level input', 'Enter');
+        await designer.click('#x-save');
+        await designer.waitForSelector('#x-msg .msg.error');
+        if ((await designer.$$eval('#extra-list .x-item', (n) => n.length)) !== 2) throw new Error('zwei Zusatzfelder erwartet');
+        await designer.screenshot({ path: path.join(OUT, '21-zusatzfelder.png') });
+        await designer.click('#extra-dlg .dlg-head button');
+        const ex = await designer.evaluate(() => window.__rd.S.design.extraFields);
+        if (ex.length !== 2 || !ex[0].keys.length || ex[0].level === 'data' || ex[1].level !== 'data') throw new Error(JSON.stringify(ex));
+        // Feldliste zeigt beide, Daten-JSON hat die Platzhalter
+        await designer.fill('#fields-filter', 'NOTE');
+        await designer.waitForFunction(() => document.querySelectorAll('#fields .fieldrow.extra').length >= 2);
+        const js = await designer.evaluate(() => window.__rd.S.dataJson);
+        if (js.data.X_HEAD_NOTE !== '[Kopfnotiz]') throw new Error('Platzhalter fehlt im JSON');
+        // Binden: neuer Text → Zusatzfeld
+        await designer.click('#ed-add-text');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Neuer Text'));
+        await designer.click('#fields .fieldrow.extra:has-text("X_HEAD_NOTE")');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('[Kopfnotiz]'));
+        await designer.click('#ed-delete');
+        await designer.fill('#fields-filter', '');
+        // Aufräumen: beide Zusatzfelder wieder löschen
+        await designer.click('#extra-open');
+        await designer.click('#extra-list .x-item .tb-del >> nth=0');
+        await designer.click('#extra-list .x-item .tb-del >> nth=0');
+        await designer.waitForFunction(() => !window.__rd.S.design.extraFields);
+        await designer.click('#extra-dlg .dlg-head button');
+        await designer.screenshot({ path: path.join(OUT, 'dbg-x2.png') });
+      });
       const dragField = async (filter, rowText, toX, toY, during) => {
         await designer.click('.tabs [data-tab="fields"]');
         await designer.fill('#fields-filter', filter);
@@ -320,6 +382,7 @@ try {
         const hb = await head.boundingBox();
         const row = designer.locator('#fields .fieldrow.picked').first();
         const rb = await row.boundingBox();
+        if (!rb || !hb) { await designer.screenshot({ path: path.join(OUT, 'dbg-x3.png') }); throw new Error('DBG rb=' + JSON.stringify(rb) + ' hb=' + JSON.stringify(hb)); }
         await designer.mouse.move(rb.x + 20, rb.y + rb.height / 2);
         await designer.mouse.down();
         await designer.mouse.move(rb.x - 40, rb.y, { steps: 3 });

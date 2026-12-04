@@ -157,6 +157,29 @@
     </div>
   </dialog>
 
+
+  <dialog id="extra-dlg" class="dlg">
+    <form method="dialog" class="dlg-head"><h2>Zusatzfelder</h2><button class="tb" value="cancel" aria-label="Schließen">✕</button></form>
+    <div class="dlg-body">
+      <div class="msg info small">Für Daten, die IFS im Report-XML nicht liefert. Im Designer zeigt das Feld seinen Platzhalter. In Flow liefert der Schritt „Zusatzfelder zuordnen“ je Zeile Feld, Schlüssel und Platzhalter; dort wird der echte Wert zugeordnet.</div>
+      <div id="extra-list"></div>
+      <h3 id="x-title">Neues Zusatzfeld</h3>
+      <div class="row">
+        <div class="field"><label for="x-name">Name <span class="req">*</span></label><input id="x-name" type="text" placeholder="z. B. C_DELIVERY_NOTE" autocomplete="off"></div>
+        <div class="field"><label>Ebene <span class="req">*</span></label><div id="x-level"></div></div>
+      </div>
+      <div class="field"><label>Schlüssel der Ebene <span class="info-tip" tabindex="0"><span class="tip">Felder, die eine Zeile eindeutig machen (z. B. Auftrag, Zeile, Release). Sie werden in Flow mitgegeben, damit der Wert der richtigen Zeile zugeordnet wird.</span></span></label>
+        <input id="x-keys-filter" type="text" placeholder="Feld suchen …" autocomplete="off">
+        <div id="x-keys" class="x-keys"></div></div>
+      <div class="field"><label for="x-ph">Platzhalter</label><input id="x-ph" type="text" placeholder="z. B. [Lieferhinweis]"></div>
+      <div id="x-msg"></div>
+    </div>
+    <div class="dlg-foot">
+      <button class="secondary" id="x-new" type="button">Neues Feld</button>
+      <button id="x-save" type="button">Übernehmen</button>
+    </div>
+  </dialog>
+
   <div id="d-msg" class="d-msg"></div>
 
   <main class="workspace view-both" id="workspace">
@@ -179,7 +202,7 @@
       </nav>
       <div class="tab-body" data-tab-body="inspect"><div id="inspect" class="small muted">Ein Element in der Vorschau anklicken: Datenbindung (XPath), Wert, Bedingung und Eigenschaften erscheinen hier.</div></div>
       <div class="tab-body" data-tab-body="notes" hidden><div id="notes"></div></div>
-      <div class="tab-body" data-tab-body="fields" hidden><input type="text" id="fields-filter" placeholder="Feld suchen (Name, Wert) …"><div id="fields"></div></div>
+      <div class="tab-body" data-tab-body="fields" hidden><div class="row fields-top"><input type="text" id="fields-filter" placeholder="Feld suchen (Name, Wert) …"><button type="button" id="extra-open" class="secondary mini" title="Felder anlegen, die IFS im Report-XML nicht liefert (Platzhalter bis zur Zuordnung in Flow)">+ Zusatzfeld</button></div><div id="fields"></div></div>
       <div class="tab-body" data-tab-body="data" hidden>
         <div class="seg small" role="radiogroup" aria-label="Datenansicht"><button data-dview="json" class="on">JSON</button><button data-dview="xml">XML (IFS)</button></div>
         <span class="small muted" id="xml-info"></span>

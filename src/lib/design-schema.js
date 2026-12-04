@@ -39,6 +39,20 @@ export const DESIGN_SCHEMA = {
     format: { const: 'rd-design/1' },
     report: { type: 'object', required: ['id'], properties: { id: { type: 'string' }, title: { type: 'string' } }, additionalProperties: false },
     source: { type: 'object', description: 'Herkunft (Layout, Schema, Importzeitpunkt).', additionalProperties: { type: 'string' } },
+    extraFields: {
+      type: 'array',
+      description: 'Zusatzfelder, die das IFS-XML nicht liefert: Name, Ebene (data oder Liste mit []), Schlüssel der Ebene, Platzhalter bis zur Zuordnung in Flow.',
+      items: {
+        type: 'object', required: ['name', 'level'], additionalProperties: false,
+        properties: {
+          name: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_]*$' },
+          level: { type: 'string' },
+          keys: { type: 'array', items: { type: 'string' } },
+          placeholder: { type: 'string' },
+          note: { type: 'string' }
+        }
+      }
+    },
     page: {
       type: 'object',
       required: ['width', 'height'],

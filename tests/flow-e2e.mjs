@@ -232,7 +232,7 @@ try {
   const tApp = [...mock.state.items.values()].find((i) => i.type === 'application' && /Laufzeit DEMO_INVOICE_REP/.test(i.name));
   const tScripts = tApp ? tApp.data.filter((e) => e.type === 'step-created' && e.stepType === 'script').map((e) => e.configuration.script).join('\n') : '';
   check('Test-App angelegt: XML aus der Extension, render + PDF, ohne GetFullXml/Upload', /Test-App .* angelegt/.test(tMsg) && tApp && [...mock.state.items.values()].filter((i) => i.type === 'application').length === appsBefore + 1
-    && /rdTest\.xml/.test(tScripts) && /RdReports\.render\(rdTest\.reportKey/.test(tScripts) && /convertHtmlToPdf/.test(tScripts) && !/getFullXml|uploadPdf/.test(tScripts) && /INVOICE/.test(tScripts), tMsg);
+    && /rdTest\.xml/.test(tScripts) && /RdReports\.renderWith\(rdTest\.reportKey/.test(tScripts) && /RdReports\.extraKeys\(rdTest\.reportKey/.test(tScripts) && /convertHtmlToPdf/.test(tScripts) && !/getFullXml|uploadPdf/.test(tScripts) && /INVOICE/.test(tScripts), tMsg);
   check('Test-App: PDF im User-Step', tApp && tApp.data.some((e) => e.type === 'step-created' && e.stepType === 'user' && e.configuration.controls[0].source.path === 'testPdfs'));
   check('Kein DELETE/PATCH/PUT außer Modul-Branch', !mock.state.writes.some((w) => ['DELETE', 'PATCH'].includes(w.method) || (w.method === 'PUT' && !/branches/.test(w.path))));
   await page.screenshot({ path: path.join(OUT, 'flow-seite.png'), fullPage: true });

@@ -29,6 +29,15 @@ function ev(x, c, env) {
     case 'sec': return c[x.name] || [];
     case 'item': return env[x.v];
     case 'kids': return kidsOf(ev(x.base, c, env), x.name);
+    case 'extra': {
+      // Zusatzfeld: liefert IFS es doch, gilt IFS; sonst zugeordneter Wert, sonst Platzhalter
+      const base = ev(x.base, c, env);
+      const own = kidsOf(base, x.name);
+      if (own.length) return text(own);
+      const key = x.keys.map((k) => `${k}=${text(kidsOf(base, k))}`).join(';');
+      const hit = (c.extra || []).find((v) => v.field === x.name && v.key === key);
+      return hit ? hit.value : x.ph;
+    }
     case 'idx': return ev(x.base, c, env).slice(x.i, x.i + 1);
     case 'filter': return ev(x.base, c, env).filter((e) => ev(x.pred, c, { ...env, [x.v]: [e] }));
     case 'var': {
@@ -158,10 +167,10 @@ export function pageCount(n, F, N, P) {
 
 /** Vorlage mit Seitenumbruch durch Flow → HTML je Seite (wie RdResult.pages). */
 /** Seitenblöcke (ohne Dokument-Kopf/-Ende) wie im Modul RdReports; null = ohne Seitenumbruch durch Flow. */
-function pageBlocks(tpl, xmlDoc, { locale = 'en-US', images = [] } = {}) {
+function pageBlocks(tpl, xmlDoc, { locale = 'en-US', images = [], extra = [] } = {}) {
   const pg = tpl.paged;
   if (!pg) return null;
-  const base = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images };
+  const base = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images, extra };
   const wrap = (c, k, inner) => pg.pageOpen + run(k === 1 ? pg.first.head : pg.next.head, c, {}) + inner + run(k === 1 ? pg.first.foot : pg.next.foot, c, {}) + pg.pageClose;
   if (!pg.split) return [wrap({ ...base, page: 1, pages: 1 }, 1, run(pg.body, { ...base, page: 1, pages: 1 }, {}))];
   const sp = pg.split;
@@ -210,7 +219,13 @@ export function imageNames(tpl, xmlDoc) {
 }
 
 /** Vorlage + Report-XML (Dokument) → HTML wie zur Laufzeit in Flow. */
-export function runTemplate(tpl, xmlDoc, { locale = 'en-US', images = [], page = 1, pages = 1 } = {}) {
-  const c = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images, page, pages };
+export function runTemplate(tpl, xmlDoc, { locale = 'en-US', images = [], page = 1, pages = 1, extra = [] } = {}) {
+  const c = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), locale, images, page, pages, extra };
   return tpl.head + run(tpl.body, c, {}) + tpl.tail;
+}
+
+/** Zeilen für die Zuordnung der Zusatzfelder (wie RdReports.extraKeys): [{ field, key, value }] mit Platzhalter. */
+export function extraKeys(tpl, xmlDoc) {
+  const c = { ...sectionsOf(xmlDoc.documentElement, tpl.reportId), page: 1, pages: 1 };
+  return (tpl.extras || []).flatMap((x) => ev(x.src, c, {}).map((e) => ({ field: x.name, key: x.keys.map((k) => `${k}=${text(kidsOf([e], k))}`).join(';'), value: x.ph })));
 }
