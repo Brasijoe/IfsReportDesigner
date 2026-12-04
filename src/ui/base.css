@@ -131,3 +131,10 @@ select.rd-native { position: absolute !important; width: 1px !important; height:
 .steps li.done::before { content: "✓"; color: var(--green); }
 .steps li.fail::before { content: "✕"; color: var(--red); }
 .pill.err::before { background: var(--red, #e2483d); }
+
+/* Sprachumschaltung (Flaggen) */
+.lang-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-alt); flex: none; }
+.lang-switch button { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 5px; line-height: 0; opacity: .45; filter: grayscale(.6); }
+.lang-switch button:hover { opacity: .8; filter: none; }
+.lang-switch button.on { opacity: 1; filter: none; background: var(--surface); box-shadow: 0 1px 2px rgba(15,23,41,.15); }
+.lang-switch svg { display: block; border-radius: 2px; }

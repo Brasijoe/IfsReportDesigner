@@ -587,6 +587,28 @@ try {
           await designer.click('[data-pv="edit"]');
         });
       }
+      await step('Sprache: Flagge EN schaltet Side Panel und Designer um, DE wieder zurück', async () => {
+        await sp.click('.lang-switch [data-lang="en"]');
+        await sp.waitForFunction(() => document.querySelector('#open-designer').textContent.trim() === 'Open designer', null, { timeout: 5000 }).catch(async () => { throw new Error('SP: ' + (await sp.locator('#open-designer').innerText()) + ' lang=' + (await sp.evaluate(() => document.documentElement.lang))); });
+        await designer.waitForFunction(() => document.getElementById('fill-real').textContent.trim() === 'Fill with real data', null, { timeout: 5000 }).catch(async () => { throw new Error('Designer: ' + JSON.stringify(await designer.evaluate(() => ({ t: document.getElementById('fill-real').textContent, lang: document.documentElement.lang, ls: localStorage.getItem('rd.uiLang'), sw: !!document.querySelector('.lang-switch') })))); });
+        if ((await designer.locator('#flow-open').innerText()).trim() !== 'Create/update Flow') throw new Error('Flow-Knopf: ' + (await designer.locator('#flow-open').innerText()));
+        await opt();
+        await designer.click('.tabs [data-tab="inspect"]');
+        await designer.click('#paper .rd-text:has-text("INV-42")').catch(() => {});
+        await designer.click('#fill-real');
+        await designer.waitForTimeout(400);
+        await designer.screenshot({ path: path.join(OUT, '20-designer-englisch.png') });
+        await designer.keyboard.press('Escape');
+        await designer.click('#flow-open');
+        await designer.waitForTimeout(300);
+        await designer.keyboard.press('Escape');
+        await sp.screenshot({ path: path.join(OUT, '20-sidepanel-englisch.png'), fullPage: true });
+        const miss = [...new Set([...(await sp.evaluate(() => [...window.__i18nMissing])), ...(await designer.evaluate(() => [...window.__i18nMissing]))])];
+        fs.writeFileSync(path.join(OUT, 'i18n-missing.txt'), miss.join('\n'));
+        await sp.click('.lang-switch [data-lang="de"]');
+        await designer.waitForFunction(() => document.getElementById('fill-real').textContent.trim() === 'Mit echten Daten füllen', null, { timeout: 5000 }).catch(async () => { throw new Error('zurück: ' + (await designer.locator('#fill-real').innerText())); });
+        if ((await sp.locator('#open-designer').innerText()).trim() !== 'Designer öffnen') throw new Error('zurück auf Deutsch fehlgeschlagen');
+      });
       await step('Keine Skriptfehler', async () => {
         if (errors.length) throw new Error(errors.join('\n'));
       });

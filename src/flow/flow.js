@@ -3,6 +3,8 @@ import { createFlowClient, designerUrl, uniqueName, rdTag, parseRdTag, jwtExpire
 import { buildTestFlow, testSheetScript, testVariants, testQuestions } from '../lib/flow-testsheet.js';
 import { withInlineCss } from '../lib/html-export.js';
 import { loadJob } from '../lib/job.js';
+import { initI18n } from '../ui/i18n.js';
+initI18n(); // Sprachumschaltung DE/EN (Flaggen in der Kopfzeile)
 import { createCombobox, autoEnhanceSelects } from '../ui/combobox.js';
 autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 import { createRuntimeFlow, createRuntimeTestApp } from '../lib/flow-publish.js';

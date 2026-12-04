@@ -7,6 +7,8 @@ import { sortLayouts, layoutGroup, isExternalLayout, sourceLayoutFor } from '../
 import { createCombobox, autoEnhanceSelects } from '../ui/combobox.js';
 autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 import { saveJob, focusOrOpenDesigner } from '../lib/job.js';
+import { initI18n } from '../ui/i18n.js';
+initI18n(); // Sprachumschaltung DE/EN (Flaggen in der Kopfzeile)
 
 const $ = (id) => document.getElementById(id);
 const store = createStore();

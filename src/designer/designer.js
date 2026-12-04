@@ -20,6 +20,8 @@ import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js'
 import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
 import { autoEnhanceSelects } from '../ui/combobox.js';
 import { saveJob } from '../lib/job.js';
+import { initI18n } from '../ui/i18n.js';
+initI18n(); // Sprachumschaltung DE/EN (Flaggen in der Kopfzeile)
 import { reportIdToProjection } from '../lib/ifs-api.js';
 import { fetchReportData, printLayoutFor } from '../lib/report-data.js';
 import { createFlowClient } from '../lib/flow-connect.js';
