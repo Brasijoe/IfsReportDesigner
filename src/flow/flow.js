@@ -11,7 +11,7 @@ import { createIfsApi } from '../lib/ifs-api.js';
 import { createDesignStore } from '../lib/design-store.js';
 import { parseXsd } from '../lib/xsd-sample.js';
 import { shapeFromModel } from '../lib/data-json.js';
-import { buildReportsCode, publishReport, createRuntimeFlow, createRuntimeTestApp } from '../lib/flow-publish.js';
+import { buildReportsCode, publishReport, createRuntimeFlow, createRuntimeTestApp, listFlowDesigns } from '../lib/flow-publish.js';
 
 const $ = (id) => document.getElementById(id);
 const TOKEN_KEY = 'rd.flowToken';
@@ -314,6 +314,42 @@ $('pub-go').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     message('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. ${r.paging} Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
   } catch (err) {
     message('pub-msg', 'error', err.message);
+  }
+}));
+
+// Aus Flow laden: veröffentlichte Designs zurückholen
+const fromFlow = { list: [] };
+const entryLabel = (e) => `${e.reportId} – ${e.layoutName || 'alle Gateway-Layouts'}${e.savedAt ? ' (' + new Date(e.savedAt).toLocaleString('de-DE') + ')' : ''}`;
+$('pub-from-list').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('pub-from-msg', '', '');
+  try {
+    fromFlow.list = await listFlowDesigns({ flow, orgId: state.orgId, packageId: $('f-pkg').value });
+    const mine = state.job ? fromFlow.list.filter((x) => x.reportId === state.job.reportId) : [];
+    const others = fromFlow.list.filter((x) => !mine.includes(x));
+    const opts = [...mine, ...others].map((x) => ({ value: String(fromFlow.list.indexOf(x)), label: entryLabel(x) }));
+    fillSelect($('pub-from'), opts, opts[0] && opts[0].value, opts.length ? null : '– keine Designs im Modul RdReports –');
+    message('pub-from-msg', opts.length ? 'ok' : 'info', opts.length ? `${opts.length} veröffentlichte(s) Design(s) gefunden.` : 'Im gewählten Package gibt es noch keine veröffentlichten Designs.');
+  } catch (err) {
+    message('pub-from-msg', 'error', err.message);
+  }
+}));
+$('pub-from-load').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+  message('pub-from-msg', '', '');
+  try {
+    const entry = fromFlow.list[Number($('pub-from').value)];
+    if (!entry) throw new Error('Erst „Liste aus Flow holen“ und ein Design wählen.');
+    const taken = new Set((await dstore.list(entry.reportId)).map((d) => d.name));
+    const base = `Flow: ${entry.layoutName || entry.reportId} (${new Date(entry.savedAt || Date.now()).toLocaleDateString('de-DE')})`;
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
+    await dstore.save(entry.reportId, name, entry.design);
+    if (entry.layoutName) await savePrefs({ gatewayLayouts: { ...((await prefs()).gatewayLayouts || {}), [entry.reportId]: entry.layoutName } });
+    if (entry.paging) await savePrefs({ paging: { ...((await prefs()).paging || {}), [entry.reportId]: entry.paging } });
+    await loadPub();
+    if (state.job && state.job.reportId === entry.reportId) $('pub-design').value = 'named:' + name;
+    message('pub-from-msg', 'ok', `Als „${name}“ gespeichert. Im Designer unter „Gespeicherte Designs“ öffnen und weiterbearbeiten.` + (state.job && state.job.reportId !== entry.reportId ? ` (Gehört zu ${entry.reportId}: dort im Side Panel den Report wählen.)` : ''));
+  } catch (err) {
+    message('pub-from-msg', 'error', err.message);
   }
 }));
 

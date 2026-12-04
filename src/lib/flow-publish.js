@@ -151,3 +151,20 @@ export async function createRuntimeTestApp({ flow, orgId, packageId, name, test,
   const saved = await flow.saveNewFlow(orgId, app.id, designer);
   return { id: app.id, name: finalName, gatewayCreated: gw.created, gatewayUpdated: gw.updated, ...saved };
 }
+
+/** Veröffentlichte Designs aus dem Modul RdReports lesen (zum Weiterbearbeiten). Liefert [] ohne Modul. */
+export async function listFlowDesigns({ flow, orgId, packageId }) {
+  const mod = await findModule(flow, orgId, packageId, MODULE_REPORTS, MODULE_TAGS.reports);
+  if (!mod) return [];
+  const src = await flow.moduleSource(orgId, packageId, mod.id);
+  const out = [];
+  for (const p of packedDesignsOf(src)) {
+    try {
+      const e = await unpack(p);
+      if (e && e.reportId && e.design) out.push(e);
+    } catch {
+      /* unlesbarer Eintrag: überspringen */
+    }
+  }
+  return out.sort((a, b) => a.reportId.localeCompare(b.reportId) || (a.layoutName || '').localeCompare(b.layoutName || ''));
+}
