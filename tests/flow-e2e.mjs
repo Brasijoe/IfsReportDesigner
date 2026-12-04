@@ -74,7 +74,9 @@ try {
   await page.click('#pkg-combo input');
   await page.fill('#pkg-combo input', 'report');
   await page.waitForFunction(() => document.querySelectorAll('#pkg-combo .combo-option').length === 1, null, { timeout: 5000 }).catch(() => {});
-  await page.click('#pkg-combo .combo-option:has-text("IFS Report Designer")');
+  // per Tastatur (Pfeil runter + Enter), unabhängig davon, ob die Liste gerade aufgeklappt ist
+  await page.locator('#pkg-combo input').press('ArrowDown');
+  await page.locator('#pkg-combo input').press('Enter');
   await page.waitForFunction((id) => document.getElementById('f-pkg').value === id, pkg.id);
 
   // Test-App anlegen
