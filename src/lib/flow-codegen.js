@@ -585,7 +585,7 @@ function getFullXml(printJobKey: number, traceId: text): text {
         error "GetFullXml lieferte nichts (204): Token schon verbraucht, noch nicht gueltig oder Benutzer ohne Recht. Druck in IFS neu ausloesen.";
     }
     if r.statusCode >= 300 {
-        HandleFailedRequest(r.asText());
+        error "GetFullXml HTTP " & str(r.statusCode) & ": " & r.asText();
     }
     let objkey = JSON.deserialize<{value: text?}>(r.asText()).value;
     if objkey = null {
