@@ -74,11 +74,19 @@ export async function handle(request, env = {}) {
     console.log(`[gateway] Flow nicht erreichbar: ${e}`);
     return json(502, { error: 'Flow nicht erreichbar', detail: String(e) });
   }
-  if (log) console.log(`[gateway] Flow antwortet ${res.status}`);
+  const resBody = await res.arrayBuffer();
+  if (log) {
+    let msg = `[gateway] Flow antwortet ${res.status}`;
+    if (res.status >= 400) {
+      msg += ` | content-type=${headers.get('content-type')} | Antwort: ` +
+        new TextDecoder().decode(resBody).slice(0, 800);
+    }
+    console.log(msg);
+  }
 
   const out = new Headers(res.headers);
   out.delete('content-encoding'); out.delete('content-length'); out.delete('transfer-encoding');
-  return new Response(res.body, { status: res.status, headers: out });
+  return new Response(resBody, { status: res.status, headers: out });
 }
 
 // Cloudflare Worker
