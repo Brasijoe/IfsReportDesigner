@@ -14,7 +14,8 @@ http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(req.headers)) if (v != null) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
     const request = new Request(`http://${req.headers.host || 'localhost'}${req.url}`, {
       method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : body });
-    const r = await handle(request, process.env);
+    const ctx = { waitUntil: (p) => p.catch((e) => console.error(e)) };
+    const r = await handle(request, process.env, ctx);
     res.writeHead(r.status, Object.fromEntries(r.headers));
     res.end(Buffer.from(await r.arrayBuffer()));
   } catch (e) {

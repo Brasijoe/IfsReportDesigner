@@ -25,7 +25,7 @@ function timingSafeEqual(a, b) {
 const json = (status, obj) => new Response(JSON.stringify(obj), {
   status, headers: { 'content-type': 'application/json' } });
 
-export async function handle(request, env = {}) {
+export async function handle(request, env = {}, ctx) {
   const url = new URL(request.url);
   const log = env.LOG !== 'off';
 
@@ -67,6 +67,21 @@ export async function handle(request, env = {}) {
     console.log(`[gateway] POST ${url.pathname} → ${target}${info}`);
   }
 
+  // Asynchron (Standard): IFS sofort 202 geben und Flow danach aufrufen. IFS-Doku: Endpoint soll schnell
+  // mit 2xx antworten; der traceId-Token ist für GetFullXml offenbar erst NACH der Antwort an IFS gültig
+  // (synchron kam GetFullXml leer zurück). ASYNC=off schaltet auf synchron zurück.
+  if (env.ASYNC !== 'off' && ctx && ctx.waitUntil) {
+    const delay = Number(env.DELAY_MS ?? 3000);
+    ctx.waitUntil((async () => {
+      await new Promise((r) => setTimeout(r, delay));
+      await forward(target, headers, body, log);
+    })());
+    return json(202, { status: 'accepted' });
+  }
+  return forward(target, headers, body, log);
+}
+
+async function forward(target, headers, body, log) {
   let res;
   try {
     res = await fetch(target, { method: 'POST', headers, body, redirect: 'manual' });
@@ -90,4 +105,4 @@ export async function handle(request, env = {}) {
 }
 
 // Cloudflare Worker
-export default { fetch: (request, env) => handle(request, env) };
+export default { fetch: (request, env, ctx) => handle(request, env, ctx) };
