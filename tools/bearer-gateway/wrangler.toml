@@ -1,0 +1,7 @@
+name = "ifs-bearer-gateway"
+main = "gateway.mjs"
+compatibility_date = "2026-11-01"
+
+[vars]
+FLOW_BASE = "https://run.novacura.com"
+# Modus B: Secrets per `npx wrangler secret put IFS_API_KEY` und `... FLOW_API_KEY` setzen (nie hier eintragen).
