@@ -233,7 +233,8 @@ private function rdFmtDate(s: text, dp: text, tp: text, locale: text): text {
     return trim(a & " " & b);
 }
 
-private function rdBase(n: text): text => trim(last(split(last(split(n, "/")), chr(92))));
+private function rdLast(xs: text*): text => case when count(xs) = 0 then "" else last(xs) end;
+private function rdBase(n: text): text => trim(rdLast(split(rdLast(split(n, "/")), chr(92))));
 private function rdImgNames(names: text*): text => join(names.map(n => rdBase(n)).filter(n => n != ""), "|") & "|";
 
 /** Seitenzahl: n Zeilen, f auf Seite 1, m je Folgeseite, p Zeilen-Aequivalent fuer den Rest nach der Liste. */
@@ -579,7 +580,14 @@ type RdLob = {
 
 /** Report-XML zum Druckauftrag holen. Token = traceId aus dem Gateway-Aufruf, nur EINMAL gültig. */
 function getFullXml(printJobKey: number, traceId: text): text {
-    let objkey = JSON.deserialize<{value: text?}>(PostResponse("/ReportGatewayHandler.svc/GetFullXml", JSON.serialize({ PrintJobId: str(printJobKey), Token: traceId }))).value;
+    let r = request("/ReportGatewayHandler.svc/GetFullXml", [], o => o with { method: "POST", body: JSON.serialize({ PrintJobId: str(printJobKey), Token: traceId }) });
+    if r.statusCode = 204 {
+        error "GetFullXml lieferte nichts (204): Token schon verbraucht, noch nicht gueltig oder Benutzer ohne Recht. Druck in IFS neu ausloesen.";
+    }
+    if r.statusCode >= 300 {
+        HandleFailedRequest(r.asText());
+    }
+    let objkey = JSON.deserialize<{value: text?}>(r.asText()).value;
     if objkey = null {
         error "GetFullXml lieferte keinen Schluessel. Der Token gilt nur einmal: Druck in IFS neu ausloesen.";
     }
@@ -604,8 +612,9 @@ function uploadPdf(printJobKey: number, traceId: text, dataKey: number, fileName
 // ---------- Bilder (Logos) aus ReportImagesHandling ----------
 // Der Service-User des IFS-Connectors braucht Zugriff auf die Projection ReportImagesHandling.
 private function rdKey(s: text): text => "'" & urlEncode(replace(s, "'", "''")) & "'";
+private function rdLast(xs: text*): text => case when count(xs) = 0 then "" else last(xs) end;
 private function rdMime(n: text): text {
-    let e = lower(last(split(n, ".")));
+    let e = lower(rdLast(split(n, ".")));
     return case when e = "gif" then "image/gif" when e = "jpg" then "image/jpeg" when e = "jpeg" then "image/jpeg" when e = "bmp" then "image/bmp" else "image/png" end;
 }
 private function rdFile(url: text): text? {
