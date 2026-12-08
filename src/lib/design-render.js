@@ -2,6 +2,7 @@
 // .rdl-Renderer (render.css), damit Vorschau und Abgleich identisch aussehen.
 // Für den Editor trägt jedes Element data-rd-id = Element-ID; absolut positionierte Elemente
 // zusätzlich data-rd-abs.
+import { pickTranslation } from './translations.js';
 import { formatNumber, formatDateTime } from './format.js';
 import { createExpressionEngine, parse } from './expr.js';
 
@@ -30,7 +31,7 @@ export function applyFormat(raw, fmt, locale) {
   return raw;
 }
 
-export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', inspect = true, markLabels = false, doc = document } = {}) {
+export function createDesignRenderer({ locale = 'en-US', lang = null, conditions = 'apply', inspect = true, markLabels = false, doc = document } = {}) {
   const engine = createExpressionEngine();
   const warnings = new Map();
   const registry = new Map();
@@ -104,7 +105,8 @@ export function createDesignRenderer({ locale = 'en-US', conditions = 'apply', i
       if (mode === 'abs') applyStyle(node, boxStyle(el.box, 'abs'));
       else node.style.display = 'block';
       if (el.xpath) warn('xp:' + el.xpath, `Wert nicht umgesetzt: ${el.xpath}`);
-      const raw = value(el.value, ctx, 'Wert');
+      const tr = pickTranslation(el.translations, lang);
+      const raw = tr !== null ? tr : value(el.value, ctx, 'Wert');
       const shown = applyFormat(raw, el.format, locale);
       node.textContent = shown;
       if (!shown) node.classList.add('rd-empty');

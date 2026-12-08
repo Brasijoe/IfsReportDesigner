@@ -97,31 +97,63 @@ try {
         const perms = await sp.evaluate(() => window.__permissionRequests);
         if (!perms.some((p) => p.origins.includes('https://ifs.test/*'))) throw new Error('Host-Berechtigung nicht angefragt');
       });
-      await step('Report suchen und wählen; .rdl-Layout wird vorgewählt', async () => {
+      await step('Report suchen und wählen; externes Layout steht oben (gruppiert) und ist vorgewählt', async () => {
         await sp.click('#report-combo input');
         await sp.fill('#report-combo input', 'demo');
         await sp.click('#report-combo .combo-option:has-text("DEMO_INVOICE_REP")');
-        await sp.waitForFunction(() => document.querySelector('#layout-combo input').value === 'DemoInvoiceRep.rdl');
+        await sp.waitForFunction(() => document.querySelector('#layout-combo input').value === 'DemoInvoiceRep.irg');
+        await sp.click('#layout-combo input');
+        const groups = await sp.$$eval('#layout-combo .combo-group', (els) => els.map((e) => e.textContent));
+        if (!/Extern/.test(groups[0] || '') || groups.length !== 2) throw new Error('Gruppen: ' + groups.join(' | '));
+        await sp.screenshot({ path: path.join(OUT, '2b-layout-gruppen.png') });
+        await sp.keyboard.press('Escape');
+        if (!/Vorlage für das Design: DemoInvoiceRep\.rdl/.test(await sp.locator('#report-msg').innerText())) throw new Error('Vorlage-Hinweis fehlt');
+        if (await sp.locator('#param-ParamInvoiceNo').count()) throw new Error('Parameter gehören nicht mehr ins Side Panel');
       });
-      await step('Parameter aus $metadata als Felder', async () => {
-        await sp.waitForSelector('#param-ParamInvoiceNo');
-        const names = await sp.$$eval('[data-param]', (els) => els.map((e) => e.dataset.param));
-        if (names.join() !== 'ParamInvoiceNo,ParamCompany,ParamPrintMode') throw new Error('Parameter: ' + names.join());
-        await sp.fill('#param-ParamInvoiceNo', 'INV-42');
-        await sp.selectOption('#param-ParamPrintMode', 'Copy');
-      });
-      await sp.screenshot({ path: path.join(OUT, '2-report-parameter.png'), fullPage: true });
+      await sp.screenshot({ path: path.join(OUT, '2-report-layout.png'), fullPage: true });
 
       let designer;
-      await step('Report bestellen → Druck NO_PRINTOUT → volles XML → Designer öffnet sich', async () => {
+      const opt = async () => { if (await designer.locator('#opt-panel').isHidden()) await designer.click('#opt-toggle'); };
+      await step('Designer öffnen: direkt die Übersicht mit Beispieldaten', async () => {
         const popup = ctx.waitForEvent('page', { timeout: 30000 });
-        await sp.click('#run-order');
+        await sp.click('#open-designer');
         designer = await popup;
         await designer.setViewportSize({ width: 1600, height: 1000 });
         await designer.waitForSelector('#paper .rd-page', { timeout: 20000 });
-        await designer.waitForFunction(() => document.getElementById('pdf-frame').src.startsWith('blob:'));
+        const src = await designer.locator('#d-source').innerText();
+        if (!/Beispieldaten/.test(src)) throw new Error('Quelle: ' + src);
+        if (!/Vorlage DemoInvoiceRep\.rdl/.test(await designer.locator('#d-sub').innerText())) throw new Error('Untertitel: ' + (await designer.locator('#d-sub').innerText()));
+        if (mock.log.some((l) => /ReportPrintRequest|VirtualOrderReport/.test(l.path))) throw new Error('ohne Klick schon bestellt/gedruckt');
       });
-      await sp.screenshot({ path: path.join(OUT, '3-daten-geholt.png'), fullPage: true });
+      await designer.screenshot({ path: path.join(OUT, '3-designer-beispieldaten.png') });
+      await step('Mit echten Daten füllen: Dialog mit Parametern, Pflichtfeld markiert, NO_PRINTOUT-Hinweis', async () => {
+        await designer.click('#fill-real');
+        await designer.waitForSelector('#param-ParamInvoiceNo');
+        const names = await designer.$$eval('[data-param]', (els) => els.map((e) => e.dataset.param));
+        if (names.join() !== 'ParamInvoiceNo,ParamCompany,ParamPrintMode') throw new Error('Parameter: ' + names.join());
+        if (!(await designer.locator('label[for="param-ParamInvoiceNo"] .req').count())) throw new Error('Pflichtfeld nicht markiert');
+        if (await designer.locator('label[for="param-ParamCompany"] .req').count()) throw new Error('optionales Feld als Pflicht markiert');
+        if (!/NO_PRINTOUT/.test(await designer.locator('#fill-dlg .msg.info').innerText())) throw new Error('Hinweis NO_PRINTOUT fehlt');
+        if (!/DemoInvoiceRep\.rdl/.test(await designer.locator('#fill-print-layout').innerText())) throw new Error('Druck-Layout: ' + (await designer.locator('#fill-print-layout').innerText()));
+        await designer.click('#run-order');
+        await designer.waitForSelector('#param-ParamInvoiceNo >> xpath=.. >> nth=0');
+        if (!(await designer.locator('.field.missing #param-ParamInvoiceNo').count())) throw new Error('fehlendes Pflichtfeld nicht gemeldet');
+        if (mock.log.some((l) => /VirtualOrderReport/.test(l.path))) throw new Error('trotz fehlendem Pflichtfeld bestellt');
+        await designer.fill('#param-ParamInvoiceNo', 'INV-42');
+        await designer.selectOption('#param-ParamPrintMode', 'Copy');
+        await designer.click('[data-fill="rk"]');
+        if (!(await designer.locator('#opt-rk').isVisible())) throw new Error('ResultKey-Feld fehlt');
+        await designer.click('[data-fill="order"]');
+      });
+      await designer.screenshot({ path: path.join(OUT, '3b-echte-daten-dialog.png') });
+      await step('Bestellen → Druck NO_PRINTOUT (mit .rdl-Vorlage, nie extern) → volles XML → Vorschau gefüllt', async () => {
+        await designer.click('#run-order');
+        await designer.waitForFunction(() => !document.getElementById('fill-dlg').open, null, { timeout: 30000 }).catch(async () => { throw new Error('Dialog: ' + (await designer.locator('#fill-dlg').innerText())); });
+        await designer.waitForFunction(() => /ResultKey/.test(document.getElementById('d-sub').textContent), null, { timeout: 20000 });
+        await designer.waitForFunction(() => document.getElementById('pdf-frame').src.startsWith('blob:'), null, { timeout: 20000 });
+        const prints = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).map((l) => JSON.parse(l.body));
+        if (!prints.length || prints.some((b) => b.LayoutName !== 'DemoInvoiceRep.rdl')) throw new Error('Druck-Layout: ' + JSON.stringify(prints.map((b) => b.LayoutName)));
+      });
       await step('IFS-Aufrufe wie erwartet (Firma, Parameter, ETags, nur NO_PRINTOUT)', async () => {
         const s = mock.state;
         if (s.created.GlobalCompanyId !== 'NC LABS' || s.created.ReportId !== 'DEMO_INVOICE_REP' || s.created.ScheduleOption !== 'Daily') throw new Error('POST-Body: ' + JSON.stringify(s.created));
@@ -135,10 +167,11 @@ try {
         const txt = await designer.locator('#paper').innerText();
         for (const s of ['Invoice Number:', 'INV-42', 'Widget', 'Gadget', '1,000.00', '(1,234.50)', 'Page 1 (1)']) if (!txt.includes(s)) throw new Error('fehlt: ' + s);
         const src = await designer.locator('#d-source').innerText();
-        if (!/volles XML/.test(src)) throw new Error('Quelle: ' + src);
+        if (!/mit Beschriftungen/.test(src)) throw new Error('Quelle: ' + src);
       });
       await step('Designer: Element anklicken zeigt den JSON-Ausdruck (aus XPath umgesetzt)', async () => {
-        await designer.check('#ed-pro'); // Ausdrücke sind nur im Profi-Modus sichtbar
+        await opt(); await designer.check('#ed-pro'); // Ausdrücke sind nur im Profi-Modus sichtbar
+        await designer.waitForFunction(() => document.querySelectorAll('#paper .rd-bound[title*="data."]').length > 0, null, { timeout: 5000 }).catch(() => { throw new Error('Profi-Modus mit echten Daten: keine markierten Felder auf der Seite'); });
         await designer.click('#paper .rd-text:has-text("INV-42")');
         await designer.waitForSelector('#inspect .props');
         const v = await designer.locator('#inspect textarea').last().inputValue().catch(() => '');
@@ -205,9 +238,109 @@ try {
         await designer.fill('#fields-filter', 'CUSTOMER');
         await designer.click('#fields .fieldrow.bindable:has-text("data.CUSTOMER")');
         await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Neuer Text') && document.getElementById('paper').innerText.split('ACME Ltd').length === 3);
+        // Strg+C / Strg+V: Kopie mit neuer ID, Strg+Z nimmt sie zurück
+        await designer.evaluate(() => document.activeElement && document.activeElement.blur());
+        const selBefore = await designer.evaluate(() => document.getElementById('ed-status').textContent);
+        await designer.keyboard.press('Control+c');
+        await designer.keyboard.press('Control+v');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 4);
+        const dup = await designer.evaluate(() => {
+          const ids = [];
+          const walk = (v) => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.type && typeof v.id === 'string') ids.push(v.id); Object.values(v).forEach(walk); } };
+          walk(window.__rd.S.design);
+          return ids.filter((x, i) => ids.indexOf(x) !== i);
+        });
+        if (dup.length) throw new Error('doppelte IDs nach Einfügen: ' + dup.join(', '));
+        await designer.keyboard.press('Control+z');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 3);
+        await designer.waitForFunction(() => !/Eingefügt/.test(document.getElementById('ed-status').textContent), null, { timeout: 4000 }).catch(async () => { throw new Error('Status bleibt: ' + JSON.stringify(await designer.evaluate(() => ({ t: document.getElementById('ed-status').textContent, n: document.getElementById('ed-status').dataset.note })))); });
+        if (!/Gewählt/.test(selBefore)) throw new Error('kein Element gewählt: ' + selBefore);
         await designer.click('#ed-delete');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2);
         await designer.fill('#fields-filter', '');
+      });
+      await step('Zusatzfelder: anlegen (Ebene, Schlüssel, Platzhalter), in Feldliste, binden, Vorschau', async () => {
+        await designer.click('.tabs [data-tab="fields"]');
+        await designer.click('#extra-open');
+        await designer.waitForSelector('#extra-dlg[open]');
+        // Listen-Ebene: Schlüssel werden vorgeschlagen oder gewählt
+        await designer.fill('#x-name', 'X_LINE_NOTE');
+        await designer.click('#x-level input');
+        await designer.fill('#x-level input', 'je Zeile');
+        await designer.waitForTimeout(50);
+        await designer.press('#x-level input', 'ArrowDown');
+        await designer.press('#x-level input', 'Enter');
+        await designer.waitForFunction(() => document.querySelectorAll('#x-keys input').length > 0);
+        if (!(await designer.$$eval('#x-keys input:checked', (n) => n.length))) await designer.click('#x-keys input >> nth=0');
+        await designer.fill('#x-ph', '[Zeilennotiz]');
+        await designer.click('#x-save');
+        await designer.waitForSelector('#x-msg .msg.ok');
+        // Kopf-Ebene: ohne Schlüssel
+        await designer.click('#x-new');
+        await designer.fill('#x-name', 'X_HEAD_NOTE');
+        await designer.click('#x-level input');
+        await designer.fill('#x-level input', 'Kopf');
+        await designer.waitForTimeout(50);
+        await designer.press('#x-level input', 'ArrowDown');
+        await designer.press('#x-level input', 'Enter');
+        await designer.fill('#x-ph', '[Kopfnotiz]');
+        await designer.click('#x-save');
+        await designer.waitForSelector('#x-msg .msg.ok');
+        // Doppelter Name wird abgelehnt
+        await designer.click('#x-new');
+        await designer.fill('#x-name', 'X_HEAD_NOTE');
+        await designer.click('#x-level input');
+        await designer.fill('#x-level input', 'Kopf');
+        await designer.waitForTimeout(50);
+        await designer.press('#x-level input', 'ArrowDown');
+        await designer.press('#x-level input', 'Enter');
+        await designer.click('#x-save');
+        await designer.waitForSelector('#x-msg .msg.error');
+        if ((await designer.$$eval('#extra-list .x-item', (n) => n.length)) !== 2) throw new Error('zwei Zusatzfelder erwartet');
+        await designer.screenshot({ path: path.join(OUT, '21-zusatzfelder.png') });
+        await designer.click('#extra-dlg .dlg-head button');
+        const ex = await designer.evaluate(() => window.__rd.S.design.extraFields);
+        if (ex.length !== 2 || !ex[0].keys.length || ex[0].level === 'data' || ex[1].level !== 'data') throw new Error(JSON.stringify(ex));
+        // Feldliste zeigt beide, Daten-JSON hat die Platzhalter
+        await designer.fill('#fields-filter', 'NOTE');
+        await designer.waitForFunction(() => document.querySelectorAll('#fields .fieldrow.extra').length >= 2);
+        const js = await designer.evaluate(() => window.__rd.S.dataJson);
+        if (js.data.X_HEAD_NOTE !== '[Kopfnotiz]') throw new Error('Platzhalter fehlt im JSON');
+        // Binden: neuer Text → Zusatzfeld
+        await designer.click('#ed-add-text');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Neuer Text'));
+        await designer.click('#fields .fieldrow.extra:has-text("X_HEAD_NOTE")');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('[Kopfnotiz]'));
+        await designer.click('#ed-delete');
+        await designer.fill('#fields-filter', '');
+        // Aufräumen: beide Zusatzfelder wieder löschen
+        await designer.click('#extra-open');
+        await designer.click('#extra-list .x-item .tb-del >> nth=0');
+        await designer.click('#extra-list .x-item .tb-del >> nth=0');
+        await designer.waitForFunction(() => !window.__rd.S.design.extraFields);
+        await designer.click('#extra-dlg .dlg-head button');
+      });
+      await step('Übersetzungen: fester Text bekommt Sprachen per Code-Suche', async () => {
+        await designer.click('#ed-add-text');
+        await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Neuer Text'));
+        await designer.click('.tabs [data-tab="inspect"]');
+        await designer.waitForSelector('#inspect .tr-add input');
+        await designer.fill('#inspect .tr-add input', 'deut');
+        await designer.waitForTimeout(50);
+        await designer.press('#inspect .tr-add input', 'ArrowDown');
+        await designer.press('#inspect .tr-add input', 'Enter');
+        await designer.waitForSelector('#inspect .tr-row input');
+        await designer.fill('#inspect .tr-row input', 'Neuer Text (DE)');
+        await designer.press('#inspect .tr-row input', 'Tab');
+        // eigener Code per Enter
+        await designer.fill('#inspect .tr-add input', 'de-AT');
+        await designer.press('#inspect .tr-add input', 'Enter');
+        await designer.waitForFunction(() => document.querySelectorAll('#inspect .tr-row').length === 2);
+        const tr = await designer.evaluate(() => { const S = window.__rd.S; return S.index.get(S.sel).el.translations; });
+        if (!tr || tr.de !== 'Neuer Text (DE)' || !('de-AT' in tr)) throw new Error(JSON.stringify(tr));
+        await designer.screenshot({ path: path.join(OUT, '22-uebersetzungen.png') });
+        await designer.click('#ed-delete');
+        await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Neuer Text'));
       });
       const dragField = async (filter, rowText, toX, toY, during) => {
         await designer.click('.tabs [data-tab="fields"]');
@@ -271,6 +404,7 @@ try {
         const hb = await head.boundingBox();
         const row = designer.locator('#fields .fieldrow.picked').first();
         const rb = await row.boundingBox();
+        if (!rb || !hb) { await designer.screenshot({ path: path.join(OUT, 'dbg-x3.png') }); throw new Error('DBG rb=' + JSON.stringify(rb) + ' hb=' + JSON.stringify(hb)); }
         await designer.mouse.move(rb.x + 20, rb.y + rb.height / 2);
         await designer.mouse.down();
         await designer.mouse.move(rb.x - 40, rb.y, { steps: 3 });
@@ -365,7 +499,7 @@ try {
         await designer.fill('#fields-filter', '');
       });
       await step('Ohne Profi-Modus: Felder in Klartext, Feld wählen per Suche, „Sichtbar nur wenn …“', async () => {
-        await designer.uncheck('#ed-pro');
+        await opt(); await designer.uncheck('#ed-pro');
         await designer.click('.tabs [data-tab="fields"]');
         await designer.fill('#fields-filter', '');
         const ftxt = await designer.locator('#fields').innerText();
@@ -392,7 +526,7 @@ try {
         await designer.waitForFunction(() => document.getElementById('paper').innerText.split('ACME Ltd').length === 2, null, { timeout: 5000 });
         await designer.screenshot({ path: path.join(OUT, '13-ohne-profi-modus.png') });
         await designer.click('#ed-delete');
-        await designer.check('#ed-pro');
+        await opt(); await designer.check('#ed-pro');
       });
       await step('Direkt auf der Seite: Doppelklick tippt Text, Mini-Leiste macht fett und größer', async () => {
         await designer.click('#ed-add-text');
@@ -450,20 +584,23 @@ try {
           const keys = await designer.evaluate(() => Object.keys(localStorage).filter((k) => /rd\.work/.test(k)).map((k) => k + ' ' + (localStorage.getItem(k).includes('Nr. ') ? 'MIT' : 'OHNE') + ' ' + localStorage.getItem(k).length));
           throw new Error('nach Neuladen: ' + JSON.stringify(keys) + (await designer.locator('#d-msg').innerText()) + ' | ' + errors.join(' / ') + ' | ' + (await designer.locator('#paper').innerText()).slice(0, 200));
         });
-        await designer.click('[data-src="rdl"]');
+        await opt(); await designer.click('[data-src="rdl"]');
         await designer.waitForFunction(() => !document.getElementById('paper').innerText.includes('Nr. INV-42'));
         await designer.click('#paper .rd-text:has-text("INV-42")');
         const t = await designer.locator('#inspect').innerText();
         if (!t.includes('/tns:DEMO_INVOICE_REP_REQUEST/tns:DEMO_INVOICE_REP/tns:INVOICE_NO')) throw new Error('Inspektor: ' + t);
-        await designer.click('[data-src="design"]');
+        await opt(); await designer.click('[data-src="design"]');
         await designer.click('.tabs [data-tab="inspect"]');
       });
       await step('Designer: Logo aus IFS „Report Images“ statt Platzhalter', async () => {
         await designer.waitForFunction(() => { const i = document.querySelector('#paper img.rd-img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 });
       });
       await designer.screenshot({ path: path.join(OUT, '4-designer-demo.png') });
+      await opt();
+      await designer.screenshot({ path: path.join(OUT, '4b-vorschau-optionen.png') });
+      await designer.click('#opt-toggle');
       await step('Designer: „Nur Beispiel“ füllt aus dem Schema, echte Beschriftungen bleiben (gemerkt)', async () => {
-        await designer.click('[data-data="sample"]');
+        await opt(); await designer.click('[data-data="sample"]');
         await designer.waitForFunction(() => document.querySelectorAll('#paper tbody tr.rd-repeat').length === 3);
         const pill = await designer.locator('#lbl-state').innerText();
         if (!/echt \(en\)/.test(pill)) throw new Error('Beschriftungen: ' + pill);
@@ -471,28 +608,28 @@ try {
       });
       await step('Beschriftungen: fehlen sie (andere Sprache), holt der Designer sie selbst (NO_PRINTOUT); auch das Original-.rdl zeigt sie', async () => {
         const before = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).length;
-        await designer.fill('#t-lang', 'de');
-        await designer.press('#t-lang', 'Enter');
+        await opt(); await designer.fill('#t-lang', 'de');
+        await opt(); await designer.press('#t-lang', 'Enter');
         await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (de)', null, { timeout: 15000 }).catch(async (e) => { throw new Error((await designer.locator('#d-msg').innerText()) + ' | ' + (await designer.locator('#lbl-state').innerText()) + ' | ' + mock.log.slice(-5).map((l) => l.method + ' ' + l.path).join(' ; ')); });
         const prints = mock.log.filter((l) => /ReportPrintRequest/.test(l.path)).map((l) => JSON.parse(l.body));
         if (prints.length !== before + 1 || prints[prints.length - 1].LanguageCode !== 'de' || prints[prints.length - 1].LogicalPrinter !== 'No Printout') throw new Error('Druck: ' + JSON.stringify(prints.slice(-1)));
         if (await designer.locator('#paper .rd-ph').count()) throw new Error('Platzhalter-Markierung bleibt');
         // Original .rdl: liest per XPath aus dem XML – dort müssen die echten Texte stehen
-        await designer.click('[data-src="rdl"]');
+        await opt(); await designer.click('[data-src="rdl"]');
         await designer.waitForFunction(() => document.getElementById('paper').innerText.includes('Invoice Number:'), null, { timeout: 5000 }).catch(async () => { throw new Error('Original .rdl ohne echte Beschriftung: ' + (await designer.locator('#paper').innerText()).slice(0, 200)); });
-        await designer.click('[data-src="design"]');
+        await opt(); await designer.click('[data-src="design"]');
         // Knopf holt erneut (z. B. nach Änderungen in IFS)
-        await designer.click('#lbl-fetch');
+        await opt(); await designer.click('#lbl-fetch');
         await designer.waitForFunction(() => !document.getElementById('lbl-fetch').disabled, null, { timeout: 15000 });
-        await designer.fill('#t-lang', 'en');
-        await designer.press('#t-lang', 'Enter');
+        await opt(); await designer.fill('#t-lang', 'en');
+        await opt(); await designer.press('#t-lang', 'Enter');
         await designer.waitForFunction(() => document.getElementById('lbl-state').textContent === 'echt (en)');
       });
       await step('Designer: „Ausgeblendete zeigen“ markiert bedingte Elemente', async () => {
-        await designer.click('[data-data="ifs"]');
-        await designer.click('[data-cond="show"]');
+        await opt(); await designer.click('[data-data="ifs"]');
+        await opt(); await designer.click('[data-cond="show"]');
         await designer.waitForSelector('#paper .rd-hidden:has-text("Hidden note")');
-        await designer.click('[data-cond="apply"]');
+        await opt(); await designer.click('[data-cond="apply"]');
       });
 
       if (mock.hasSamples) {
@@ -501,12 +638,16 @@ try {
           await sp.fill('#report-combo input', 'CUSTOMER');
           await sp.click('#report-combo .combo-option:has-text("CUSTOMER_ORDER_CONF_REP")');
           await sp.waitForFunction(() => /\.rdl$/.test(document.querySelector('#layout-combo input').value));
-          await sp.fill('#opt-rk', '388');
-          await sp.click('#run-archive');
+          await sp.click('#open-designer');
+          await designer.waitForFunction(() => /CUSTOMER_ORDER_CONF_REP/.test(document.getElementById('d-title').textContent), null, { timeout: 15000 });
+          await designer.click('#fill-real');
+          await designer.click('[data-fill="rk"]');
+          await designer.fill('#opt-rk', '388');
+          await designer.click('#run-archive');
           await designer.waitForFunction(() => /ResultKey 388/.test(document.getElementById('d-sub').textContent), null, { timeout: 30000 });
           await designer.waitForFunction(() => document.querySelector('#paper').innerText.includes('DHL Logistics'), null, { timeout: 20000 });
           const src = await designer.locator('#d-source').innerText();
-          if (!/Daten-XML/.test(src)) throw new Error('Quelle: ' + src);
+          if (!/ohne Beschriftungen/.test(src)) throw new Error('Quelle: ' + src);
           await designer.waitForFunction(() => { const i = document.querySelector('#paper .rd-head img.rd-img'); return i && i.naturalWidth > 0; }, null, { timeout: 10000 }).catch(async (e) => {
             const info = await designer.$$eval('#paper .rd-graphic', (ns) => ns.slice(0, 3).map((n) => n.dataset.imgCandidates + ' ' + n.className + ' ' + n.innerHTML.slice(0, 80)));
             throw new Error('Logo fehlt: ' + info.join(' | ') + ' unknown=' + mock.state.unknown.join(','));
@@ -515,7 +656,7 @@ try {
         });
         await designer.waitForTimeout(800);
         await designer.screenshot({ path: path.join(OUT, '5-designer-ifs-layout.png') });
-        await designer.click('[data-data="mixed"]');
+        await opt(); await designer.click('[data-data="mixed"]');
         await designer.waitForTimeout(500);
         await designer.screenshot({ path: path.join(OUT, '6-designer-ifs-layout-beispielzeilen.png') });
         await step('Echtes IFS-Layout: Connector-HTML ist CSS-2-konform und enthält die Werte', async () => {
@@ -547,6 +688,28 @@ try {
           await designer.click('[data-pv="edit"]');
         });
       }
+      await step('Sprache: Flagge EN schaltet Side Panel und Designer um, DE wieder zurück', async () => {
+        await sp.click('.lang-switch [data-lang="en"]');
+        await sp.waitForFunction(() => document.querySelector('#open-designer').textContent.trim() === 'Open designer', null, { timeout: 5000 }).catch(async () => { throw new Error('SP: ' + (await sp.locator('#open-designer').innerText()) + ' lang=' + (await sp.evaluate(() => document.documentElement.lang))); });
+        await designer.waitForFunction(() => document.getElementById('fill-real').textContent.trim() === 'Fill with real data', null, { timeout: 5000 }).catch(async () => { throw new Error('Designer: ' + JSON.stringify(await designer.evaluate(() => ({ t: document.getElementById('fill-real').textContent, lang: document.documentElement.lang, ls: localStorage.getItem('rd.uiLang'), sw: !!document.querySelector('.lang-switch') })))); });
+        if ((await designer.locator('#flow-open').innerText()).trim() !== 'Create/update Flow') throw new Error('Flow-Knopf: ' + (await designer.locator('#flow-open').innerText()));
+        await opt();
+        await designer.click('.tabs [data-tab="inspect"]');
+        await designer.click('#paper .rd-text:has-text("INV-42")').catch(() => {});
+        await designer.click('#fill-real');
+        await designer.waitForTimeout(400);
+        await designer.screenshot({ path: path.join(OUT, '20-designer-englisch.png') });
+        await designer.keyboard.press('Escape');
+        await designer.click('#flow-open');
+        await designer.waitForTimeout(300);
+        await designer.keyboard.press('Escape');
+        await sp.screenshot({ path: path.join(OUT, '20-sidepanel-englisch.png'), fullPage: true });
+        const miss = [...new Set([...(await sp.evaluate(() => [...window.__i18nMissing])), ...(await designer.evaluate(() => [...window.__i18nMissing]))])];
+        fs.writeFileSync(path.join(OUT, 'i18n-missing.txt'), miss.join('\n'));
+        await sp.click('.lang-switch [data-lang="de"]');
+        await designer.waitForFunction(() => document.getElementById('fill-real').textContent.trim() === 'Mit echten Daten füllen', null, { timeout: 5000 }).catch(async () => { throw new Error('zurück: ' + (await designer.locator('#fill-real').innerText())); });
+        if ((await sp.locator('#open-designer').innerText()).trim() !== 'Designer öffnen') throw new Error('zurück auf Deutsch fehlgeschlagen');
+      });
       await step('Keine Skriptfehler', async () => {
         if (errors.length) throw new Error(errors.join('\n'));
       });

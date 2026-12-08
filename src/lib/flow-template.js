@@ -13,6 +13,7 @@
 // FlowScript-Code und flow-template-run.js eine JS-Ausführung für Tests und Vorschau.
 import { exportConnect, toPt } from './html-export.js';
 import { parse } from './expr.js';
+import { shapeWithExtras } from './extra-fields.js';
 
 // ---------- Daten zum Ausmessen ----------
 /** Beispieldaten aus der Form: jede Liste genau eine Zeile, jedes Blatt "1". */
@@ -41,6 +42,8 @@ export function createExprCompiler({ shape, warn = () => {} }) {
   /** Ein Namensschritt auf einer Elementliste mit bekannter Form. */
   function kidsStep(node, s, name) {
     const c = child(s, name);
+    // Zusatzfeld (nicht im IFS-XML): Wert kommt zur Laufzeit aus der Zuordnung in Flow
+    if (c && c.extra) return { node: { k: 'extra', base: node, name: c.extra.name, keys: c.extra.keys, ph: String(c.extra.placeholder ?? '') }, shape: null };
     if (c && c.kind === 'list' && c.collapsed) return { node: { k: 'kids', base: { k: 'kids', base: node, name }, name: c.xmlItem }, shape: c.item };
     if (c && c.kind === 'list') return { node: { k: 'kids', base: node, name }, shape: c.item };
     return { node: { k: 'kids', base: node, name }, shape: c };
@@ -110,6 +113,7 @@ export function createExprCompiler({ shape, warn = () => {} }) {
       }
     }
     for (const st of steps) {
+      if (node.k === 'extra') break; // ein Zusatzfeld ist ein Wert
       if (st.name !== undefined) {
         const r = kidsStep(node, s, st.name);
         node = r.node;
@@ -122,6 +126,7 @@ export function createExprCompiler({ shape, warn = () => {} }) {
         node = { k: 'filter', base: node, v, pred };
       }
     }
+    if (node.k === 'extra') return { ...node, type: 't' };
     return { ...node, type: 'n', shape: s };
   }
 
@@ -244,6 +249,7 @@ function indexDesign(design) {
  */
 export function buildTemplate(design, shape, { doc = document, pageType = 'first', title, paging = null } = {}) {
   if (!shape) throw new Error('Ohne Schema (.xsd) kann die Flow-Vorlage nicht erzeugt werden.');
+  shape = shapeWithExtras(shape, design.extraFields);
   const warnings = new Set();
   const warn = (m) => warnings.add(m);
   const ex = exportConnect(design, probeData(shape), { doc, pageType, template: true, title });
@@ -308,7 +314,10 @@ export function buildTemplate(design, shape, { doc = document, pageType = 'first
 
     if (def && def.type === 'text') {
       if (def.xpath) warn(`Wert nicht umgesetzt: ${def.xpath}`);
-      return wrapIf(visible(def, scope), [open, { t: 'val', e: cx.expr(def.value, scope, 't'), fmt: def.format || null }, ...close]);
+      const base = cx.expr(def.value, scope, 't');
+      // Eigene Übersetzungen: zur Laufzeit je Sprache des Reports (c.lang), sonst der Grundtext
+      const tr = def.translations && Object.keys(def.translations).length ? { k: 'tr', items: Object.entries(def.translations).map(([c, t]) => [c, String(t)]), e: base, type: 't' } : base;
+      return wrapIf(visible(def, scope), [open, { t: 'val', e: tr, fmt: def.format || null }, ...close]);
     }
     if (def && def.type === 'image') {
       const cands = (def.sources || []).map((s) => cx.expr(s, scope, 't'));
@@ -366,8 +375,15 @@ export function buildTemplate(design, shape, { doc = document, pageType = 'first
   if (paging && paging.mode === 'flow') {
     paged = buildPaging({ design, shape, ex, doc, title, element, scope, paging, warn });
   }
+  // Zusatzfelder: je Feld die Zeilen seiner Ebene (für RdReports.extraKeys)
+  const extras = (design.extraFields || []).map((x) => {
+    const lv = String(x.level || 'data').replace(/\[\]/g, '');
+    const ir = cx.expr(lv, scope, 'n');
+    return { name: x.name, keys: x.keys || [], ph: String(x.placeholder ?? ''), src: ir.type === 'n' ? ir : { k: 'sec', name: 'none', type: 'n' } };
+  });
   return {
     reportId: shape.reportId,
+    extras,
     head: html.slice(0, at) + '\n',
     tail: '\n' + html.slice(end),
     body,

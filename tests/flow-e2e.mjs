@@ -135,53 +135,70 @@ try {
   }, IFS);
   await page.reload();
   await page.waitForFunction(() => document.getElementById('flow-pill').textContent === 'verbunden');
-  await page.waitForSelector('#card-pub:not(.is-disabled)');
-  check('Karte 3: Auftrag und Arbeitskopie erkannt', /DEMO_INVOICE_REP/.test(await page.innerText('#pub-job')) && (await page.inputValue('#pub-design')) === 'work');
-  await page.click('#pub-code');
-  await page.waitForSelector('#pub-msg .msg', { timeout: 20000 });
-  check('Code ansehen: FlowScript erzeugt, nichts geschrieben', /KB FlowScript/.test(await page.innerText('#pub-msg')) && /function render\(/.test(await page.innerText('#pub-pre')) && !mock.state.writes.some((w) => /assets|designerXml/.test(w.path)), await page.innerText('#pub-msg'));
-  await page.fill('#pub-layout', 'DemoInvoiceRep.irg');
-  await page.click('#pub-go');
-  await page.waitForFunction(() => /RdReports|Fehler|nicht/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
-  const pubMsg = await page.innerText('#pub-msg');
+  check('Flow-Seite: Karte „Report veröffentlichen“ ist entfernt (steht jetzt im Designer)', (await page.locator('#card-pub, #pub-go').count()) === 0);
+
+  // Veröffentlichen / Kopieren / Aus Flow laden: im Designer (Knopf „Flow“)
+  const d = await ctx.newPage();
+  d.on('pageerror', (e) => errors.push(e.message));
+  await d.setViewportSize({ width: 1500, height: 950 });
+  await d.goto(`${url}/src/designer/designer.html`);
+  await d.waitForSelector('#paper .rd-page', { timeout: 20000 });
+  await d.waitForFunction(() => !document.getElementById('flow-open').disabled);
+  await d.click('#flow-open');
+  await d.waitForFunction(() => /Package/.test(document.getElementById('flow-conn').innerText), null, { timeout: 10000 });
+  check('Designer: Flow-Dialog zeigt das gewählte Package', /IFS Report Designer/.test(await d.innerText('#flow-conn')) || /Package:/.test(await d.innerText('#flow-conn')), await d.innerText('#flow-conn'));
+  await d.click('#pub-code');
+  await d.waitForSelector('#pub-msg .msg', { timeout: 20000 });
+  check('Code ansehen: FlowScript erzeugt, nichts geschrieben', /KB FlowScript/.test(await d.innerText('#pub-msg')) && /function render\(/.test(await d.innerText('#pub-pre')) && !mock.state.writes.some((w) => /assets|designerXml/.test(w.path)), await d.innerText('#pub-msg'));
+  await d.fill('#pub-layout', 'DemoInvoiceRep.irg');
+  await d.click('#pub-go');
+  await d.waitForFunction(() => /RdReports|Fehler|nicht/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
+  const pubMsg = await d.innerText('#pub-msg');
   const mod = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdReports');
   check('Modul RdReports angelegt und committet', /angelegt und committet/.test(pubMsg) && mod && mock.state.commits.some((c) => c.id === mod.id), pubMsg);
   check('Modul-Code enthält Report und Layout, mit [rd]-Markierung', mod && /DEMO_INVOICE_REP/.test(mod.xml) && /DemoInvoiceRep\.irg/.test(mod.xml) && /\[rd role=reports v=1\]/.test(mod.description));
-  await page.click('#pub-go');
-  await page.waitForFunction(() => /aktualisiert/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
-  check('Zweites Veröffentlichen ersetzt den Eintrag (ein Modul, Report einmal)', [...mock.state.items.values()].filter((i) => i.name === 'RdReports').length === 1 && (await page.innerText('#pub-msg')).match(/DEMO_INVOICE_REP/g).length === 1);
+  await d.click('#pub-go');
+  await d.waitForFunction(() => /aktualisiert/.test(document.getElementById('pub-msg').innerText), null, { timeout: 20000 });
+  check('Zweites Veröffentlichen ersetzt den Eintrag (ein Modul, Report einmal)', [...mock.state.items.values()].filter((i) => i.name === 'RdReports').length === 1 && (await d.innerText('#pub-msg')).match(/DEMO_INVOICE_REP/g).length === 1);
 
-  // Aus Flow laden: Design aus RdReports zurück als benanntes Design
-  await page.click('#pub-from-list');
-  await page.waitForFunction(() => /gefunden/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
-  await page.click('#pub-from-load');
-  await page.waitForFunction(() => /gespeichert/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
-  const loaded = await page.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {});
+  // Aus Flow laden: Design aus RdReports zurück als benanntes Design und in den Editor
+  await d.click('[data-fl="from"]');
+  await d.click('#pub-from-list');
+  await d.waitForFunction(() => /gefunden/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
+  await d.click('#pub-from-load');
+  await d.waitForFunction(() => /gespeichert/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
+  const loaded = await d.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {});
   const lname = Object.keys(loaded).find((n) => /^Flow: DemoInvoiceRep\.irg/.test(n));
-  check('Aus Flow laden: Design als benanntes Design gespeichert und gewählt', !!lname && loaded[lname].design && loaded[lname].design.body && (await page.inputValue('#pub-design')) === 'named:' + lname, Object.keys(loaded).join('|'));
-  await page.click('#pub-from-load');
-  await page.waitForFunction(() => /\(2\)/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
-  check('Aus Flow laden überschreibt nichts (zweiter Name)', Object.keys(await page.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {})).length === 2);
+  check('Aus Flow laden: als benanntes Design gespeichert und in den Editor geladen', !!lname && loaded[lname].design && loaded[lname].design.body && /In den Editor geladen/.test(await d.innerText('#pub-from-msg')), Object.keys(loaded).join('|'));
+  await d.click('#pub-from-load');
+  await d.waitForFunction(() => /\(2\)/.test(document.getElementById('pub-from-msg').innerText), null, { timeout: 10000 });
+  check('Aus Flow laden überschreibt nichts (zweiter Name)', Object.keys(await d.evaluate(async () => ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {})).length === 2);
 
   // Als externes Layout kopieren: IFS-Layout (ExternalReport, leer) + Design + sofort in Flow
-  check('Kopieren: Name aus dem Quell-Layout vorgeschlagen', (await page.inputValue('#pub-copy-name')) === 'DemoInvoiceRepFlow.rdl', await page.inputValue('#pub-copy-name'));
-  await page.fill('#pub-copy-name', 'DemoInvoiceRep.irg');
-  await page.click('#pub-copy');
-  await page.waitForFunction(() => /gibt es|angelegt|Fehler/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 10000 });
-  check('Kopieren: bestehender Name wird abgelehnt, nichts angelegt', /gibt es/.test(await page.innerText('#pub-copy-msg')) && !ifsMock.log.some((l) => /NewLayoutFile/.test(l.path) && l.method !== 'GET'), await page.innerText('#pub-copy-msg'));
-  await page.fill('#pub-copy-name', 'DemoInvoiceRepFlow.rdl');
-  await page.fill('#pub-copy-title', 'Flow Test');
-  await page.click('#pub-copy');
-  await page.waitForFunction(() => /veröffentlicht|Fehler|aber/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 20000 });
-  const copyMsg = await page.innerText('#pub-copy-msg');
+  await d.click('[data-fl="copy"]');
+  check('Kopieren: Name aus dem Quell-Layout vorgeschlagen', (await d.inputValue('#pub-copy-name')) === 'DemoInvoiceRepFlow.irg', await d.inputValue('#pub-copy-name'));
+  await d.fill('#pub-copy-name', 'DemoInvoiceRep.irg');
+  await d.click('#pub-copy');
+  await d.waitForFunction(() => /gibt es|angelegt|Fehler/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 10000 });
+  check('Kopieren: bestehender Name wird abgelehnt, nichts angelegt', /gibt es/.test(await d.innerText('#pub-copy-msg')) && !ifsMock.log.some((l) => /NewLayoutFile/.test(l.path) && l.method !== 'GET'), await d.innerText('#pub-copy-msg'));
+  await d.fill('#pub-copy-name', 'DemoInvoiceRepFlow.irg');
+  await d.fill('#pub-copy-title', 'Flow Test');
+  await d.click('#pub-copy');
+  await d.waitForFunction(() => /veröffentlicht|Fehler|aber/.test(document.getElementById('pub-copy-msg').innerText), null, { timeout: 20000 });
+  const copyMsg = await d.innerText('#pub-copy-msg');
   const patch = ifsMock.log.find((l) => l.method === 'PATCH' && /NewLayoutFile/.test(l.path));
   check('Kopieren: Layout in IFS als ExternalReport angelegt (Virtual + UploadNewLayoutFile)', /in IFS angelegt/.test(copyMsg) && patch && JSON.parse(patch.body).LayoutType === 'ExternalReport' && JSON.parse(patch.body).LayoutTitle === 'Flow Test' && ifsMock.state.layoutUploads === 1, copyMsg);
-  const copied = await page.evaluate(async () => ({ named: ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {}, work: (await chrome.storage.local.get('rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.rdl'))['rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.rdl'] }));
-  check('Kopieren: Design als „Extern: …“ und als Arbeitskopie des neuen Layouts gespeichert', copied.named['Extern: DemoInvoiceRepFlow.rdl'] && copied.work && copied.work.design && copied.work.design.body);
+  const copied = await d.evaluate(async () => ({ named: ((await chrome.storage.local.get('rd.designs'))['rd.designs'] || {}).DEMO_INVOICE_REP || {}, work: (await chrome.storage.local.get('rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.irg'))['rd.work.DEMO_INVOICE_REP.DemoInvoiceRepFlow.irg'] }));
+  check('Kopieren: Design als „Extern: …“ und als Arbeitskopie des neuen Layouts gespeichert', copied.named['Extern: DemoInvoiceRepFlow.irg'] && copied.work && copied.work.design && copied.work.design.body);
   const modAfterCopy = [...mock.state.items.values()].find((i) => i.type === 'module' && i.name === 'RdReports');
-  check('Kopieren: sofort in RdReports veröffentlicht (Gateway-Layout = neuer Name)', /DemoInvoiceRepFlow\.rdl/.test(modAfterCopy.xml) && (await page.inputValue('#pub-layout')) === 'DemoInvoiceRepFlow.rdl');
+  check('Kopieren: sofort in RdReports veröffentlicht (Gateway-Layout = neuer Name)', /DemoInvoiceRepFlow\.irg/.test(modAfterCopy.xml) && (await d.inputValue('#pub-layout')) === 'DemoInvoiceRepFlow.irg');
+  await d.waitForFunction(() => /Layout DemoInvoiceRepFlow\.irg/.test(document.getElementById('d-sub').textContent), null, { timeout: 10000 });
+  const job2 = await d.evaluate(async () => (await chrome.storage.session.get('rd.job'))['rd.job']);
+  check('Kopieren: Designer arbeitet am neuen Layout, Vorlage/Druck bleibt das .rdl', job2.layoutName === 'DemoInvoiceRepFlow.irg' && job2.layoutExternal === true && job2.sourceLayout === 'DemoInvoiceRep.rdl', JSON.stringify({ l: job2.layoutName, e: job2.layoutExternal, s: job2.sourceLayout }));
+  await d.screenshot({ path: path.join(OUT, 'designer-flow-dialog.png') });
+  await d.close();
 
-  // 4. Laufzeit-Flow
+  // 3. Laufzeit-Flow
   await page.selectOption('#rt-ifs', 'con-ifs');
   const commitsBefore = mock.state.commits.length;
   await page.click('#rt-go');
@@ -215,7 +232,7 @@ try {
   const tApp = [...mock.state.items.values()].find((i) => i.type === 'application' && /Laufzeit DEMO_INVOICE_REP/.test(i.name));
   const tScripts = tApp ? tApp.data.filter((e) => e.type === 'step-created' && e.stepType === 'script').map((e) => e.configuration.script).join('\n') : '';
   check('Test-App angelegt: XML aus der Extension, render + PDF, ohne GetFullXml/Upload', /Test-App .* angelegt/.test(tMsg) && tApp && [...mock.state.items.values()].filter((i) => i.type === 'application').length === appsBefore + 1
-    && /rdTest\.xml/.test(tScripts) && /RdReports\.render\(rdTest\.reportKey/.test(tScripts) && /convertHtmlToPdf/.test(tScripts) && !/getFullXml|uploadPdf/.test(tScripts) && /INVOICE/.test(tScripts), tMsg);
+    && /rdTest\.xml/.test(tScripts) && /RdReports\.renderWith\(rdTest\.reportKey/.test(tScripts) && /RdReports\.extraKeys\(rdTest\.reportKey/.test(tScripts) && /convertHtmlToPdf/.test(tScripts) && !/getFullXml|uploadPdf/.test(tScripts) && /INVOICE/.test(tScripts), tMsg);
   check('Test-App: PDF im User-Step', tApp && tApp.data.some((e) => e.type === 'step-created' && e.stepType === 'user' && e.configuration.controls[0].source.path === 'testPdfs'));
   check('Kein DELETE/PATCH/PUT außer Modul-Branch', !mock.state.writes.some((w) => ['DELETE', 'PATCH'].includes(w.method) || (w.method === 'PUT' && !/branches/.test(w.path))));
   await page.screenshot({ path: path.join(OUT, 'flow-seite.png'), fullPage: true });

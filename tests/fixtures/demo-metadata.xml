@@ -15,7 +15,7 @@
         <Property Name="ReportSetting" Type="IfsApp.DemoInvoiceRep.ReportSettings"/>
         <Property Name="Parameter1" Type="Edm.String" MaxLength="4000"/>
         <Property Name="Parameter2" Type="Edm.String" MaxLength="4000"/>
-        <Property Name="ParamInvoiceNo" Type="Edm.String"/>
+        <Property Name="ParamInvoiceNo" Type="Edm.String" Nullable="false"/>
         <Property Name="ParamCompany" Type="Edm.String"/>
         <Property Name="ParamPrintMode" Type="IfsApp.DemoInvoiceRep.DemoPrintMode"/>
       </EntityType>

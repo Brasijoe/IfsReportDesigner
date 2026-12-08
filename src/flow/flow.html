@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="app-head">
-    <div class="logo">R</div>
+    <img class="logo" src="../../icons/icon.svg" alt="">
     <div class="grow">
       <h1>Novacura Flow</h1>
       <div class="small muted">Flows und Module für Reports anlegen. Es wird nur Neues angelegt und gespeichert; Flows committest du selbst im Flow-Designer.</div>
@@ -58,42 +58,10 @@
         <iframe id="t-frame" title="Vorschau Testfall"></iframe>
       </details>
     </section>
-    <!-- 3. Report veröffentlichen -->
-    <section class="card is-disabled" id="card-pub">
-      <div class="card-head">
-        <span class="num">3</span><h2>Report in Flow veröffentlichen</h2>
-        <span class="info-tip right" tabindex="0"><span class="tip">Erzeugt aus dem Design FlowScript-Code und schreibt ihn in das Modul „RdReports“ im gewählten Package (Module dürfen committet werden). Alle veröffentlichten Designs stehen gepackt im Modul; andere Reports bleiben erhalten. Der Laufzeit-Flow ändert sich dabei nicht.</span></span>
-      </div>
-      <div id="pub-job" class="msg info">Noch kein Report gewählt. Im Side Panel Report und Layout wählen und den Designer öffnen.</div>
-      <div class="grid2">
-        <div class="field"><label for="pub-design">Design</label><select id="pub-design"></select></div>
-        <div class="field"><label for="pub-paging">Seiten <span class="info-tip" tabindex="0"><span class="tip">Seitenumbruch durch Flow: jede Seite bekommt Kopf und Fuß (erste/weitere Seite) und „Seite n von N“; die Hauptliste wird nach Zeilen je Seite geteilt. Die Seiten stehen in einem HTML, getrennt durch &lt;pagebreak /&gt;, und werden in einem Aufruf gerendert. Zeilen je Seite leer = aus den Höhen im Design geschätzt.</span></span></label><select id="pub-paging"><option value="flow">Seitenumbruch durch Flow</option><option value="off">Eine Seite (Kopf oben, Fuß am Ende)</option></select></div>
-        <div class="field"><label>Zeilen je Seite (erste / weitere)</label><div class="grid2"><input id="pub-rows1" type="number" min="1" placeholder="auto"><input id="pub-rows2" type="number" min="1" placeholder="auto"></div></div>
-        <div class="field"><label for="pub-layout">Gateway-Layout <span class="info-tip" tabindex="0"><span class="tip">Name des .irg-Layouts in IFS (layoutName im Gateway-Aufruf). Leer = dieses Design gilt für alle Gateway-Layouts des Reports.</span></span></label><input id="pub-layout" type="text" placeholder="z. B. CustomerOrderConfRep.irg (leer = alle)"></div>
-      </div>
-      <div class="actions">
-        <button class="secondary" id="pub-code">Code ansehen</button>
-        <button id="pub-go">In Flow veröffentlichen</button>
-      </div>
-      <div id="pub-msg"></div>
-      <pre class="code" id="pub-pre" hidden></pre>
-      <div class="grid2">
-        <div class="field"><label for="pub-copy-name">Als externes Layout kopieren <span class="info-tip" tabindex="0"><span class="tip">Legt in IFS ein neues, leeres Layout vom Typ „External Reports Gateway“ an (bestehende Layouts werden nie überschrieben), übernimmt das gewählte Design (sonst den Import aus dem .rdl) als Design für das neue Layout und veröffentlicht es sofort in Flow (RdReports, Gateway-Layout = neuer Name). Danach im Side Panel das neue Layout wählen und weiterbearbeiten. Drucke laufen nie über das externe Layout.</span></span></label><input id="pub-copy-name" type="text" placeholder="z. B. CustomerOrderConfRepFlow.rdl"></div>
-        <div class="field"><label for="pub-copy-title">Titel in IFS</label><input id="pub-copy-title" type="text" placeholder="leer = Name ohne Endung"></div>
-      </div>
-      <div class="actions"><button id="pub-copy">Kopieren (IFS + Flow)</button></div>
-      <div id="pub-copy-msg"></div>
-      <div class="grid2">
-        <div class="field"><label for="pub-from">Aus Flow laden <span class="info-tip" tabindex="0"><span class="tip">Holt ein veröffentlichtes Design aus dem Modul RdReports zurück und speichert es als benanntes Design („Flow: …“). Danach im Designer unter „Gespeicherte Designs“ öffnen und weiterbearbeiten. Lokale Designs werden nicht überschrieben.</span></span></label><select id="pub-from"></select></div>
-        <div class="field"><label>&nbsp;</label><div class="actions"><button class="secondary" id="pub-from-list">Liste aus Flow holen</button><button class="secondary" id="pub-from-load">Laden</button></div></div>
-      </div>
-      <div id="pub-from-msg"></div>
-    </section>
-
-    <!-- 4. Laufzeit-Flow -->
+    <!-- 3. Laufzeit-Flow -->
     <section class="card is-disabled" id="card-rt">
       <div class="card-head">
-        <span class="num">4</span><h2>Laufzeit-Flow (Gateway-Endpunkt)</h2>
+        <span class="num">3</span><h2>Laufzeit-Flow (Gateway-Endpunkt)</h2>
         <span class="info-tip right" tabindex="0"><span class="tip">Es gibt genau einen Laufzeit-Flow, erkennbar am Flow-Tag „IfsReportGateway“. Ist er da, wird er genutzt und nicht verändert (neue Reports erweitern nur das Modul RdReports). Sonst wird er neu angelegt: Flow (Component) mit den Gateway-Parametern als Start (traceId, reportKey, dataKey, layoutName, printJobKey, language, numberFormatting). Holt das XML (Einmal-Token), baut das HTML über RdReports, rendert das PDF und lädt es zu IFS hoch. Legt bei Bedarf das Modul „RdGateway“ an. Nur speichern, du committest im Designer. Die Automation (Webhook) legst du selbst an und rufst darin diesen Flow auf.</span></span>
       </div>
       <div class="grid2">
@@ -103,7 +71,7 @@
       </div>
       <div class="actions"><button id="rt-go">Laufzeit-Flow prüfen / anlegen</button></div>
       <div id="rt-msg"></div>
-      <div class="field"><label>Testlauf <span class="info-tip" tabindex="0"><span class="tip">Legt eine neue Test-App an: gleiche Schritte wie der Laufzeit-Flow (Logos, RdReports.render, PDF), aber mit dem Report-XML, das die Extension im Side Panel geholt hat. Kein GetFullXml, kein Upload an IFS. Das PDF wird in der App angezeigt. Vorher den Report in Karte 3 veröffentlichen.</span></span></label></div>
+      <div class="field"><label>Testlauf <span class="info-tip" tabindex="0"><span class="tip">Legt eine neue Test-App an: gleiche Schritte wie der Laufzeit-Flow (Logos, RdReports.render, PDF), aber mit dem Report-XML, das der Designer mit „Mit echten Daten füllen“ geholt hat. Kein GetFullXml, kein Upload an IFS. Das PDF wird in der App angezeigt. Vorher den Report im Designer unter „Flow“ veröffentlichen.</span></span></label></div>
       <div class="actions"><button class="secondary" id="rt-test">Test-App anlegen</button></div>
       <div id="rt-test-msg"></div>
     </section>

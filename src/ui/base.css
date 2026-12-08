@@ -45,6 +45,7 @@ code, .mono { font-family: var(--font-mono); font-size: 11.5px; }
 /* Kopfzeile */
 .app-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 30; }
 .app-head .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); color: #fff; display: grid; place-items: center; font: 700 12px var(--font-head); flex: none; }
+img.logo { background: none !important; width: 24px !important; height: 24px !important; border-radius: 6px; }
 .app-head .grow { flex: 1; min-width: 0; }
 .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 11px; background: var(--surface-alt); color: var(--ink-muted); border: 1px solid var(--line); white-space: nowrap; }
 .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--neutral); }
@@ -113,6 +114,8 @@ button.danger { background: var(--red); border-color: var(--red); }
 .combo-option .sub { font-size: 11px; color: var(--ink-muted); }
 .combo-option:hover, .combo-option.is-active { background: var(--accent-faint); }
 .combo-option.is-selected { font-weight: 600; }
+.combo-group { padding: 8px 9px 3px; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-muted); }
+.combo-group:first-child { padding-top: 4px; }
 .combo-empty { padding: 6px 9px; color: var(--ink-muted); }
 /* <select> mit Sofort-Filter: das Original bleibt unsichtbar im DOM (Wertquelle) */
 select.rd-native { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0; pointer-events: none; padding: 0 !important; border: 0 !important; margin: 0 !important; }
@@ -128,3 +131,10 @@ select.rd-native { position: absolute !important; width: 1px !important; height:
 .steps li.done::before { content: "✓"; color: var(--green); }
 .steps li.fail::before { content: "✕"; color: var(--red); }
 .pill.err::before { background: var(--red, #e2483d); }
+
+/* Sprachumschaltung (Flaggen) */
+.lang-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-alt); flex: none; }
+.lang-switch button { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 5px; line-height: 0; opacity: .45; filter: grayscale(.6); }
+.lang-switch button:hover { opacity: .8; filter: none; }
+.lang-switch button.on { opacity: 1; filter: none; background: var(--surface); box-shadow: 0 1px 2px rgba(15,23,41,.15); }
+.lang-switch svg { display: block; border-radius: 2px; }

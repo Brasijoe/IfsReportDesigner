@@ -90,12 +90,12 @@ test('FlowScript: Gateway-Modul, Testblatt und Laufzeit-Flow', async () => {
     modules: { reports: { id: 'r', headVersionId: 'rv' }, gateway: { id: 'g', headVersionId: 'gv' } }
   });
   const steps = flow.data.filter((e) => e.type === 'step-created');
-  eq(steps.map((s) => s.stepType), ['start', 'script', 'script', 'script', 'script', 'script', 'end']);
-  eq(steps.filter((s) => s.stepType === 'script').map((s) => (s.configuration.connector || {}).id || null), ['i', 'i', null, 'f', 'i']);
-  ok(/getImages/.test(steps[2].configuration.script) && /report\.html/.test(steps[4].configuration.script) && !/mergePdfs/.test(steps[4].configuration.script), 'Logos und ein PDF-Aufruf');
+  eq(steps.map((s) => s.stepType), ['start', 'script', 'script', 'script', 'script', 'script', 'script', 'end']);
+  eq(steps.filter((s) => s.stepType === 'script').map((s) => (s.configuration.connector || {}).id || null), ['i', 'i', 'i', null, 'f', 'i']);
+  ok(/getImages/.test(steps[2].configuration.script) && /extraKeys/.test(steps[3].configuration.script) && /renderWith\(.*reportExtra\)/.test(steps[4].configuration.script) && /report\.html/.test(steps[5].configuration.script) && !/mergePdfs/.test(steps[5].configuration.script), 'Logos, Zusatzfelder, ein PDF-Aufruf');
   eq(flow.assets.map((a) => a.assetId), ['r', 'g']);
   eq(flow.data.filter((e) => e.type === 'module-added').map((e) => e.name), ['RdReports', 'RdGateway']);
-  eq(flow.data.filter((e) => e.type === 'arrow-created').length, 6);
+  eq(flow.data.filter((e) => e.type === 'arrow-created').length, 7);
   for (const s of steps.filter((x) => x.stepType === 'script')) eq(lintFlowScript(s.configuration.script), [], s.label);
 });
 
@@ -138,4 +138,76 @@ test('Connector-Lint: live geprüfte Grenzen (float, text-transform, Rahmenstile
   for (const w of ['float', 'text-transform', 'Rahmen gestrichelt', 'page-break-before/after', 'Zeichen']) ok(found.includes(w), w);
   ok(!/(^| )transform \(/.test(found), 'text-transform zählt nicht als transform');
   eq(lintConnect('<td style="border-top: 1pt solid #000000">ok</td>', 'td { text-align: right; }'), []);
+});
+
+test('Zusatzfelder: Ebene, Platzhalter, Zuordnung per Schlüssel (Vorschau = Flow)', async () => {
+  const { shape, doc, design, data } = await demo();
+  const X = await import('/src/lib/extra-fields.js');
+  const { extraKeys } = await import('/src/lib/flow-template-run.js');
+  const { generateReportsModule } = await import('/src/lib/flow-codegen.js');
+  const { lintFlowScript } = await import('/src/lib/flowscript-lint.js');
+  const { validateDesign } = await import('/src/lib/design-schema.js');
+  const lv = X.levelsOf(shape);
+  ok(lv.some((l) => l.path === 'data') && lv.some((l) => l.path === 'data.LINES[]' && l.fields.includes('ITEM')), 'Ebenen: ' + lv.map((l) => l.path).join(', '));
+  const d = JSON.parse(JSON.stringify(design));
+  d.extraFields = [
+    { name: 'X_NOTE', level: 'data.LINES[]', keys: ['ITEM'], placeholder: '[Notiz]' },
+    { name: 'X_HEAD', level: 'data', keys: [], placeholder: '[Kopf]' }
+  ];
+  eq(validateDesign(d).filter((e) => /extraFields/.test(e)), []);
+  // Wiederholte Tabelle: ersten Text der Zeile an X_NOTE binden, ein Text im Fließbereich an data.X_HEAD
+  const findRep = (list) => { for (const e of list || []) { if (e.type === 'table' && e.repeat) return e; const r = findRep(e.elements); if (r) return r; } return null; };
+  const tbl = findRep(d.body.elements);
+  ok(tbl, 'Tabelle mit Wiederholung');
+  const cell = tbl.rows[0].cells.find((c) => (c.elements || []).some((e) => e.type === 'text'));
+  cell.elements.find((e) => e.type === 'text').value = 'X_NOTE';
+  d.body.elements.push({ id: 'zz1', type: 'text', value: 'data.X_HEAD' });
+  const tpl = buildTemplate(d, shape);
+  eq(tpl.warnings, []);
+  const rows = extraKeys(tpl, doc);
+  const lines = data.data.LINES;
+  eq(rows.length, lines.length + 1);
+  ok(rows[0].key === `ITEM=${lines[0].ITEM ?? ''}` && rows[0].value === '[Notiz]', JSON.stringify(rows[0]));
+  // ohne Zuordnung: Platzhalter, wie im Designer
+  const plain = runTemplate(tpl, doc, { locale: 'en-US' });
+  ok(plain.includes('[Notiz]') && plain.includes('[Kopf]'), 'Platzhalter im HTML');
+  eq(textOf(plain), textOf(exportConnect(d, X.jsonWithExtras(data, d.extraFields), { locale: 'en-US' }).html));
+  // mit Zuordnung für die erste Zeile
+  const values = [{ field: 'X_NOTE', key: rows[0].key, value: 'Gemappt-1' }, { field: 'X_HEAD', key: '', value: 'Kopf-OK' }];
+  const mapped = runTemplate(tpl, doc, { locale: 'en-US', extra: values });
+  ok(mapped.includes('Gemappt-1') && mapped.includes('Kopf-OK'), 'zugeordnete Werte');
+  eq(textOf(mapped), textOf(exportConnect(d, X.jsonWithExtras(data, d.extraFields, values), { locale: 'en-US' }).html));
+  // FlowScript
+  const code = generateReportsModule([{ reportId: 'DEMO_INVOICE_REP', layoutName: '', name: 'Demo', tpl, packed: '' }], { generatedAt: 'x' });
+  eq(lintFlowScript(code), []);
+  ok(/function renderWith\(/.test(code) && /function extraKeys\(/.test(code) && /function keyValue\(/.test(code), 'renderWith/extraKeys/keyValue');
+  ok(/function render\(reportKey: text, layoutName: text, xmlText: text, locale: text, images: RdImage\*\) => renderWith\(/.test(code), 'render bleibt (Wrapper)');
+  ok(code.includes('rdExtra(c.extra, [x') || code.includes('rdExtra(c.extra,'), 'rdExtra im Code');
+  // Prüfungen
+  ok(X.checkExtra({ name: 'ITEM', level: 'data.LINES[]', keys: ['QTY'] }, { shape }), 'vorhandenes IFS-Feld abgelehnt');
+  ok(X.checkExtra({ name: 'Y', level: 'data.LINES[]', keys: [] }, { shape }), 'Liste ohne Schlüssel abgelehnt');
+  eq(X.checkExtra({ name: 'Y', level: 'data.LINES[]', keys: ['ITEM'] }, { shape }), null);
+});
+
+test('Übersetzungen eigener Texte: Vorschau, Flow-Vorlage und FlowScript je Sprache', async () => {
+  const { shape, doc, design, data } = await demo();
+  const { pickTranslation } = await import('/src/lib/translations.js');
+  const { generateReportsModule } = await import('/src/lib/flow-codegen.js');
+  const { lintFlowScript } = await import('/src/lib/flowscript-lint.js');
+  const { validateDesign } = await import('/src/lib/design-schema.js');
+  eq([pickTranslation({ de: 'A', 'pt-BR': 'B' }, 'de'), pickTranslation({ de: 'A' }, 'de-AT'), pickTranslation({ 'pt-BR': 'B' }, 'pt'), pickTranslation({ de: 'A' }, 'fr')], ['A', 'A', 'B', null]);
+  const d = JSON.parse(JSON.stringify(design));
+  d.body.elements.push({ id: 'zt1', type: 'text', value: "'Delivery note'", translations: { de: 'Lieferhinweis', sv: 'Leveransnotering' } });
+  eq(validateDesign(d), []);
+  const tpl = buildTemplate(d, shape);
+  eq(tpl.warnings, []);
+  for (const [lang, want] of [['de', 'Lieferhinweis'], ['sv-SE', 'Leveransnotering'], ['fr', 'Delivery note'], ['en', 'Delivery note']]) {
+    const got = runTemplate(tpl, doc, { locale: 'en-US', lang });
+    ok(got.includes(want), `${lang}: ${want}`);
+    eq(textOf(got), textOf(exportConnect(d, data, { locale: 'en-US', lang }).html));
+  }
+  const code = generateReportsModule([{ reportId: 'DEMO_INVOICE_REP', layoutName: '', name: 'Demo', tpl, packed: '' }], { generatedAt: 'x' });
+  eq(lintFlowScript(code), []);
+  ok(code.includes('rdTr(c.lang, [{ c: "de", t: "Lieferhinweis" }, { c: "sv", t: "Leveransnotering" }]'), 'rdTr im Code');
+  ok(/function renderWith\(reportKey: text, layoutName: text, xmlText: text, locale: text, language: text,/.test(code), 'renderWith mit language');
 });

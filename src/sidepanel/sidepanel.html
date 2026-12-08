@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="app-head">
-    <div class="logo">R</div>
+    <img class="logo" src="../../icons/icon.svg" alt="">
     <div class="grow"><h1>IFS Report Designer</h1></div>
     <span id="conn-pill" class="pill">nicht verbunden</span>
   </header>
@@ -18,7 +18,7 @@
     <!-- 1. Verbindung -->
     <section class="card" id="card-conn">
       <div class="card-head">
-        <span class="num">1</span><h2>Verbindung zu IFS Cloud</h2>
+        <span class="num">1</span><h2>Umgebung</h2>
         <span class="info-tip right" tabindex="0"><span class="tip">Die Extension meldet sich mit einem eigenen IAM-Client an (OAuth Client Credentials). Das Client-Secret wird nur hier im Browser gespeichert, verschlüsselt mit deinem Master-Passwort (AES-GCM). Es verlässt den Browser nur beim Token-Abruf an deine IFS-Instanz.</span></span>
       </div>
 
@@ -44,14 +44,22 @@
       </div>
 
       <!-- Verbindung: Zusammenfassung -->
-      <div id="conn-summary" class="summary" hidden>
-        <div class="grow"><strong id="conn-name"></strong><div class="small muted" id="conn-detail"></div></div>
-        <button class="secondary" id="conn-edit">Ändern</button>
-        <button class="ghost" id="conn-lock" title="Sperren (Schlüssel aus der Sitzung entfernen)">Sperren</button>
+      <div id="conn-summary" hidden>
+        <div class="field"><label>IFS-Umgebung</label><div id="env-combo"></div></div>
+        <div class="small muted" id="conn-detail" style="margin-top:4px"></div>
+        <div class="actions" style="margin-top:6px">
+          <button class="secondary" id="conn-edit">Bearbeiten</button>
+          <button class="secondary" id="conn-new">Neue Umgebung</button>
+          <button class="ghost" id="conn-lock" title="Sperren (Schlüssel aus der Sitzung entfernen)">Sperren</button>
+        </div>
       </div>
 
       <!-- Verbindung: Formular -->
       <form id="conn-form" hidden autocomplete="off">
+        <div class="field">
+          <label for="f-name">Name <span class="muted" style="font-weight:400">(optional)</span></label>
+          <input id="f-name" type="text" placeholder="z. B. Test 26R1">
+        </div>
         <div class="field">
           <label for="f-url">IFS-Adresse <span class="info-tip" tabindex="0"><span class="tip">Die Adresse deiner IFS-Cloud-Instanz, z. B. https://ifscloud.firma.com. Nur der Server-Teil zählt.</span></span></label>
           <input id="f-url" type="text" inputmode="url" spellcheck="false" placeholder="https://ifscloud.firma.com" required>
@@ -93,62 +101,19 @@
     <section class="card is-disabled" id="card-report">
       <div class="card-head">
         <span class="num">2</span><h2>Report &amp; Layout</h2>
-        <span class="info-tip right" tabindex="0"><span class="tip">Report-Definitionen aus IFS (Report Definitions). Als HTML darstellen lassen sich Layouts des IFS Report Designers (.rdl). Andere Layout-Typen (Crystal, Gateway) zeigen nur das IFS-PDF.</span></span>
+        <span class="info-tip right" tabindex="0"><span class="tip">Report-Definitionen aus IFS (Report Definitions). Externe Layouts (External Reports Gateway) stehen oben: dafür entstehen die Designs. Als Vorlage dient das .rdl-Layout des Reports.</span></span>
       </div>
       <div class="field"><label>Report</label><div id="report-combo"></div></div>
       <div class="field" id="layout-field" hidden><label>Layout</label><div id="layout-combo"></div></div>
       <div id="report-msg"></div>
+      <div class="actions"><button id="open-designer" disabled>Designer öffnen</button></div>
+      <p class="small muted" style="margin:0">Der Designer startet mit Beispieldaten aus dem Schema. Echte Daten holst du dort mit „Mit echten Daten füllen“.</p>
     </section>
 
-    <!-- 3. Parameter -->
-    <section class="card is-disabled" id="card-params">
-      <div class="card-head">
-        <span class="num">3</span><h2>Parameter</h2>
-        <span class="info-tip right" tabindex="0"><span class="tip">Die Eingabefelder kommen aus dem $metadata der Report-Projection (Felder „Param…“). Nichts davon ist für einen bestimmten Report fest eingebaut.</span></span>
-      </div>
-      <div id="params-box" class="params"></div>
-      <details class="small">
-        <summary class="muted">Projection</summary>
-        <div class="row" style="margin-top:6px">
-          <div class="field"><label for="p-projection">Name der Report-Projection</label><input id="p-projection" type="text"></div>
-          <button class="secondary" id="p-reload">Neu laden</button>
-        </div>
-      </details>
-      <div id="params-msg"></div>
-    </section>
-
-    <!-- 4. Daten & Vorschau -->
-    <section class="card is-disabled" id="card-run">
-      <div class="card-head">
-        <span class="num">4</span><h2>Daten holen &amp; Vorschau</h2>
-      </div>
-      <label class="check"><input type="checkbox" id="opt-pdf" checked>
-        <span>IFS-PDF und Beschriftungen holen (Druck auf <code>NO_PRINTOUT</code>)
-          <span class="info-tip" tabindex="0"><span class="tip">IFS rendert das Layout dabei selbst. Gedruckt wird ausschließlich auf den logischen Drucker NO_PRINTOUT („No Printout“), nie auf einen echten Drucker. Erst der Druckauftrag liefert das volle XML mit Übersetzungen (Beschriftungen).</span></span>
-        </span>
-      </label>
-      <div class="grid2">
-        <div class="field"><label for="opt-numfmt">Zahlenformat</label>
-          <input id="opt-numfmt" type="text" value="en-US" list="numfmts">
-          <datalist id="numfmts"><option>en-US</option><option>en-GB</option><option>de-DE</option><option>sv-SE</option><option>fr-FR</option></datalist>
-        </div>
-        <div class="field"><label for="opt-rk">Oder ResultKey <span class="info-tip" tabindex="0"><span class="tip">Statt neu zu bestellen: einen vorhandenen Eintrag aus dem Report-Archiv verwenden.</span></span></label>
-          <input id="opt-rk" type="number" min="1" placeholder="z. B. 388">
-        </div>
-      </div>
-      <div class="actions">
-        <button id="run-order">Report bestellen</button>
-        <button class="secondary" id="run-archive">Archiv-Eintrag laden</button>
-        <button class="ghost" id="run-sample" title="Ohne IFS-Daten, nur Layout und Beispieldaten aus dem Schema">Nur Beispieldaten</button>
-      </div>
-      <ul class="steps" id="run-steps"></ul>
-      <div id="run-msg"></div>
-      <div class="actions" id="run-done" hidden><button id="open-designer">Designer öffnen</button></div>
-    </section>
     <!-- 5. Novacura Flow -->
     <section class="card" id="card-flow">
       <div class="card-head">
-        <span class="num">5</span><h2>Novacura Flow</h2>
+        <span class="num">3</span><h2>Novacura Flow</h2>
         <span class="info-tip right" tabindex="0"><span class="tip">Test-App für den PDF-Renderer und (bald) Report-Flows in Flow anlegen. Nutzt deine Anmeldung im Flow-Designer.</span></span>
       </div>
       <div class="actions"><a class="btn secondary" href="../flow/flow.html" target="_blank" id="open-flow">Flow-Seite öffnen</a></div>

@@ -18,7 +18,16 @@ import { snapRect } from '../lib/snap.js';
 import { insertAbs } from '../lib/arrange.js';
 import { OPS, ruleToExpr, partToExpr, condsToExpr } from '../lib/value-rules.js';
 import { buildFieldIndex, absKey, guessFormat, isNumeric } from '../lib/field-names.js';
-import { autoEnhanceSelects } from '../ui/combobox.js';
+import { autoEnhanceSelects, createCombobox } from '../ui/combobox.js';
+import { LANGUAGE_CODES, LANG_RE } from '../lib/translations.js';
+import { levelsOf, levelsOfJson, levelLabel, suggestKeys, checkExtra, jsonWithExtras } from '../lib/extra-fields.js';
+import { saveJob } from '../lib/job.js';
+import { initI18n } from '../ui/i18n.js';
+initI18n(); // Sprachumschaltung DE/EN (Flaggen in der Kopfzeile)
+import { reportIdToProjection } from '../lib/ifs-api.js';
+import { fetchReportData, printLayoutFor } from '../lib/report-data.js';
+import { createFlowClient } from '../lib/flow-connect.js';
+import { buildReportsCode, publishReport, listFlowDesigns } from '../lib/flow-publish.js';
 autoEnhanceSelects(document.body); // jede Auswahlliste mit Sofort-Filter
 
 const $ = (id) => document.getElementById(id);
@@ -91,6 +100,18 @@ bindSeg('view', 'view', applyView);
 bindSeg('dview', 'dview', showData);
 bindSeg('hx', 'hx', showExport);
 bindSeg('pv', 'pv', applyPreview);
+document.querySelectorAll('[data-src],[data-data],[data-cond],[data-page]').forEach((b) => b.addEventListener('click', () => syncOptDot()));
+
+// Vorschau-Optionen: selten gebrauchte Schalter in einem Ausklappbereich
+function setOptOpen(on) {
+  $('opt-panel').hidden = !on;
+  $('opt-toggle').setAttribute('aria-expanded', String(on));
+}
+$('opt-toggle').addEventListener('click', () => setOptOpen($('opt-panel').hidden));
+document.addEventListener('pointerdown', (e) => {
+  if (!$('opt-panel').hidden && !e.target.closest('.tb-pop') && !e.target.closest('.combo-list')) setOptOpen(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('opt-panel').hidden) setOptOpen(false); });
 $('t-rows').value = prefs.rows;
 $('t-rows').addEventListener('change', () => {
   prefs.rows = Math.max(1, Math.min(20, Number($('t-rows').value) || 3));
@@ -150,23 +171,27 @@ async function loadAll(job) {
     return;
   }
   $('d-title').textContent = `${job.reportId}${job.reportTitle ? ' – ' + job.reportTitle : ''}`;
-  $('d-sub').textContent = [job.layoutName && `Layout ${job.layoutName}`, job.resultKey && `ResultKey ${job.resultKey}`, job.printJobId && `Druckauftrag ${job.printJobId}`, new URL(job.baseUrl).host].filter(Boolean).join(' · ');
+  $('d-sub').textContent = [job.layoutName && `Layout ${job.layoutName}`, job.sourceLayout && job.sourceLayout !== job.layoutName && `Vorlage ${job.sourceLayout}`, job.resultKey && `ResultKey ${job.resultKey}`, job.printJobId && `Druckauftrag ${job.printJobId}`, new URL(job.baseUrl).host].filter(Boolean).join(' · ');
   if (!prefs.locale) prefs.locale = job.numberFormatting || 'en-US';
   $('t-locale').value = prefs.locale;
   const src = $('d-source');
-  src.textContent = job.xmlKind === 'full' ? 'volles XML (mit Beschriftungen)' : job.xmlKind === 'data' ? 'Daten-XML (ohne Beschriftungen)' : 'ohne IFS-Daten';
+  src.textContent = job.xmlKind === 'full' ? 'echte Daten (mit Beschriftungen)' : job.xmlKind === 'data' ? 'echte Daten (ohne Beschriftungen)' : 'Beispieldaten';
+  src.title = job.xmlKind === 'full' ? 'Volles XML aus dem Druckauftrag' : job.xmlKind === 'data' ? 'Daten-XML aus dem Archiv' : 'Ohne IFS-Daten: Beispielwerte aus dem Schema (.xsd)';
+  $('fill-real').disabled = !job.baseUrl;
+  $('flow-open').disabled = !job.reportId;
   src.className = 'pill ' + (job.xmlKind === 'full' ? 'ok' : 'warn');
 
   const api = apiFor(job);
   $('html-info').textContent = 'lädt …';
   const tasks = [];
-  if (job.layoutName && /\.rdl$/i.test(job.layoutName)) {
-    tasks.push(api.getLayout(job.reportId, job.layoutName).then((t) => {
+  const rdlName = job.sourceLayout || (job.layoutName && !job.layoutExternal && /\.rdl$/i.test(job.layoutName) ? job.layoutName : null);
+  if (rdlName) {
+    tasks.push(api.getLayout(job.reportId, rdlName).then((t) => {
       S.rdlDoc = parseXml(t, 'Layout (.rdl)');
       S.layoutInfo = describeLayout(S.rdlDoc);
     }).catch((e) => msg('error', 'Layout nicht geladen: ' + e.message)));
   } else {
-    msg('warn', job.layoutName ? `„${job.layoutName}“ ist kein .rdl-Layout: Import nicht möglich, ein leeres Design ist möglich (Tab „Design“).` : 'Kein Layout gewählt.');
+    msg('warn', job.layoutName ? `Zu „${job.layoutName}“ gibt es kein .rdl-Layout als Vorlage: Import nicht möglich, ein leeres Design ist möglich (Tab „Design“).` : 'Kein Layout gewählt.');
   }
   S.images = null;
   S.imageBlobs = new Map();
@@ -243,10 +268,23 @@ $('t-lang').addEventListener('change', async () => {
   autoFetchLabels();
 });
 $('lbl-fetch').addEventListener('click', () => fetchLabels(false));
+// Datenquelle in IFS geändert: Schema und Layout neu lesen, Arbeitskopie bleibt
+$('src-reload').addEventListener('click', async () => {
+  if (!S.job) return;
+  clearTimeout(saveTimer);
+  if (savePending && S.design) { savePending = false; await dstore.setWork(S.job.reportId, S.job.layoutName, S.design); }
+  setOptOpen(false);
+  await loadAll(S.job);
+  msg('ok', 'Schema und Layout neu aus IFS gelesen. Neue Felder stehen in der Feldliste.');
+});
 const autoTried = new Set();
+const NON_DEFAULT = { src: 'design', data: 'ifs', cond: 'apply', page: 'first' };
+function syncOptDot() {
+  $('opt-dot').hidden = Object.entries(NON_DEFAULT).every(([k, v]) => prefs[k] === v);
+}
 /** Fehlen echte Beschriftungen, einmal je Sprache selbst holen (Druck nur auf NO_PRINTOUT). */
 function autoFetchLabels() {
-  if (!S.job || !S.job.baseUrl || !S.job.layoutName || S.job.xmlKind === 'none') return;
+  if (!S.job || !S.job.baseUrl || !printLayoutFor(S.job) || S.job.xmlKind === 'none') return;
   const need = S.labelState === 'placeholder' || (S.labels && !S.labels.xml && prefs.src === 'rdl');
   const key = `${S.job.reportId}.${S.lang}`;
   if (!need || autoTried.has(key)) return;
@@ -263,16 +301,17 @@ async function fetchLabels(auto) {
   const old = 'Aus IFS holen';
   if (auto) { pill.className = 'pill'; pill.textContent = 'werden geholt …'; }
   try {
-    if (!S.job.layoutName) throw new Error('Kein Layout gewählt; der Druck braucht ein Layout.');
+    const printLayout = printLayoutFor(S.job);
+    if (!printLayout) throw new Error('Kein .rdl-Layout zum Drucken; externe Layouts werden nicht gedruckt (das würde das Gateway auslösen).');
     btn.textContent = 'Archiv-Eintrag suchen …';
     let rk = S.job.resultKey;
     if (!rk) {
       const a = await api.latestArchiveForReport(S.job.reportId);
-      if (!a) throw new Error('Kein Archiv-Eintrag für diesen Report. Einmal im Side Panel „Report bestellen“, danach geht es.');
+      if (!a) throw new Error('Kein Archiv-Eintrag für diesen Report. Einmal „Mit echten Daten füllen“, danach geht es.');
       rk = a.ResultKey;
     }
     btn.textContent = 'Druck auf NO_PRINTOUT …';
-    const pj = await api.printToNoPrintout({ resultKey: rk, layoutName: S.job.layoutName, langCode: lang, numberFormatting: prefs.locale || 'en-US' });
+    const pj = await api.printToNoPrintout({ resultKey: rk, layoutName: printLayout, langCode: lang, numberFormatting: prefs.locale || 'en-US' });
     btn.textContent = 'Volles XML holen …';
     const got = extractLabels(await api.getFullXml(pj.PrintJobId));
     if (!got) throw new Error('Das volle XML enthält keine Beschriftungen.');
@@ -388,7 +427,7 @@ function render() {
     return;
   }
   S.xmlDoc = data.doc;
-  S.dataJson = xmlToJson(data.doc, S.shape);
+  S.dataJson = jsonWithExtras(xmlToJson(data.doc, S.shape), S.design && S.design.extraFields);
   applyLabels();
   showData();
   paper.style.zoom = prefs.zoom / 100;
@@ -437,7 +476,7 @@ function renderDesign(data) {
     updateEditBar();
     return;
   }
-  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', conditions: prefs.cond, markLabels: S.labelState === 'placeholder' });
+  const r = createDesignRenderer({ locale: prefs.locale || 'en-US', lang: S.lang || (S.job && S.job.langCode) || 'en', conditions: prefs.cond, markLabels: S.labelState === 'placeholder' });
   const t0 = performance.now();
   try {
     paper.appendChild(r.render(S.design, S.dataJson, { pageType: prefs.page }));
@@ -456,9 +495,26 @@ function renderDesign(data) {
     notes.push(`Import aus ${S.job.layoutName}: ${stats.converted} von ${stats.expressions} XPath-Ausdrücken in JSON-Ausdrücke umgesetzt${warnings.length ? `, ${warnings.length} offen (Tab Design)` : ''}.`);
   }
   renderNotes(notes, r.warnings);
+  markPro();
   markSelection();
   showProps();
   updateEditBar();
+}
+/** Profi-Modus auf der Seite: datengebundene Elemente markieren, Ausdruck als Tooltip. */
+function markPro() {
+  for (const node of $('paper').querySelectorAll('[data-rd-id]')) {
+    const entry = S.index.get(node.dataset.rdId);
+    const v = entry && entry.el.type === 'text' && entry.el.value;
+    const bound = !!(prefs.pro && v && !/^'(?:[^']|'')*'$/.test(v.trim()));
+    node.classList.toggle('rd-bound', bound);
+    if (bound) {
+      if (!node.dataset.rdTitle) node.dataset.rdTitle = node.title || ' ';
+      node.title = v + (entry.el.visibleIf ? `\nSichtbar wenn: ${entry.el.visibleIf}` : '');
+    } else if (node.dataset.rdTitle) {
+      node.title = node.dataset.rdTitle.trim();
+      delete node.dataset.rdTitle;
+    }
+  }
 }
 
 /** Ersetzt Bild-Platzhalter durch die Bilder aus IFS (Report Logos / Report Images). */
@@ -538,7 +594,7 @@ function commit(fn, { select } = {}) {
     if (select !== undefined && select !== S.sel) { S.sel = select; render(); }
     return; // nichts geändert (z. B. doppeltes change beim Neuaufbau)
   }
-  S.undo.push(before);
+  S.undo.push({ d: before, sel: S.sel });
   if (S.undo.length > 100) S.undo.shift();
   S.redo = [];
   S.designNote = null;
@@ -548,15 +604,19 @@ function commit(fn, { select } = {}) {
 }
 function undo() {
   if (!S.undo.length) return;
-  S.redo.push(JSON.stringify(S.design));
-  S.design = JSON.parse(S.undo.pop());
+  const u = S.undo.pop();
+  S.redo.push({ d: JSON.stringify(S.design), sel: S.sel });
+  S.design = JSON.parse(u.d);
+  S.sel = u.sel; // Auswahl von vor der Änderung (z. B. das Original nach Rückgängig von Einfügen)
   scheduleWorkSave();
   render();
 }
 function redo() {
   if (!S.redo.length) return;
-  S.undo.push(JSON.stringify(S.design));
-  S.design = JSON.parse(S.redo.pop());
+  const r = S.redo.pop();
+  S.undo.push({ d: JSON.stringify(S.design), sel: S.sel });
+  S.design = JSON.parse(r.d);
+  S.sel = r.sel;
   scheduleWorkSave();
   render();
 }
@@ -591,7 +651,7 @@ function updateEditBar() {
   $('ed-fmt').classList.toggle('on', !!S.fmt);
   document.body.classList.toggle('rd-painting', !!S.fmt);
   $('ed-parent').disabled = !on || !S.sel || !(S.index.get(S.sel) || {}).parentId;
-  $('ed-status').textContent = !S.design ? '' : S.fmt ? `Format von ${S.fmt.from} übertragen: Element anklicken oder Feld hineinziehen · Esc beendet` : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · ');
+  $('ed-status').textContent = $('ed-status').dataset.note || (!S.design ? '' : S.fmt ? `Format von ${S.fmt.from} übertragen: Element anklicken oder Feld hineinziehen · Esc beendet` : [S.sel ? `Gewählt: ${S.sel}` : 'Element anklicken zum Bearbeiten', S.savedAt ? `Arbeitskopie ${new Date(S.savedAt).toLocaleTimeString()}` : null].filter(Boolean).join(' · '));
 }
 
 function select(id) {
@@ -720,9 +780,54 @@ function removeSelected() {
   }, { select: parent || null });
 }
 
-function addElement(kind) {
+// ---------- Kopieren / Einfügen (Strg+C, Strg+X, Strg+V) ----------
+// Die Zwischenablage liegt in localStorage, damit sie auch zwischen Designer-Tabs und Reports funktioniert.
+const CLIP_KEY = 'rd.clip';
+function readClip() {
+  try { const c = JSON.parse(localStorage.getItem(CLIP_KEY) || 'null'); return c && c.el && c.el.type ? c : null; } catch { return null; }
+}
+function copySelected({ cut = false } = {}) {
+  const entry = S.index.get(S.sel);
+  if (!entry) return false;
+  const clip = { format: DESIGN_FORMAT, el: JSON.parse(JSON.stringify(entry.el)), at: Date.now() };
+  try { localStorage.setItem(CLIP_KEY, JSON.stringify(clip)); } catch { /* Speicher voll: nur in diesem Tab */ }
+  S.clip = clip;
+  setStatusNote(cut ? 'Ausgeschnitten' : 'Kopiert – mit Strg+V einfügen');
+  if (cut) removeSelected();
+  return true;
+}
+/** Kopie mit neuen IDs für das Element und alle enthaltenen Elemente. */
+function withFreshIds(src) {
+  const next = idGen();
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[k] = walk(x);
+    if (typeof o.id === 'string' && o.type) o.id = next();
+    return o;
+  };
+  return walk(src);
+}
+function pasteClip() {
+  const clip = readClip() || S.clip;
+  if (!clip || !S.design) return false;
+  addElement(null, withFreshIds(clip.el));
+  setStatusNote('Eingefügt');
+  return true;
+}
+function setStatusNote(t) {
+  const st = $('ed-status');
+  if (!st) return;
+  st.dataset.note = t;
+  st.textContent = t;
+  clearTimeout(setStatusNote.timer);
+  setStatusNote.timer = setTimeout(() => { if (st.dataset.note === t) { delete st.dataset.note; updateEditBar(); } }, 1800);
+}
+
+function addElement(kind, preset = null) {
   if (!S.design) return;
-  const id = nextId();
+  const id = preset ? preset.id : nextId();
   const entry = S.sel ? S.index.get(S.sel) : null;
   let list;
   let at;
@@ -745,13 +850,23 @@ function addElement(kind) {
     at = list.length;
   }
   let neu;
-  if (kind === 'line') neu = { id, type: 'line', box: { ...(box || {}), width: '5cm' }, style: { borderTop: '0.5pt solid #000000' } };
+  if (preset) {
+    neu = preset;
+    if (box) {
+      // Gleiche Größe, aber unter dem gewählten Element bzw. oben links im Bereich
+      const b = neu.box || {};
+      neu.box = { ...b, left: entry && isAbsHolder(entry.holder) ? (entry.el.box || {}).left || '0cm' : box.left, top: box.top };
+    } else if (neu.box) {
+      delete neu.box.left;
+      delete neu.box.top;
+    }
+  } else if (kind === 'line') neu = { id, type: 'line', box: { ...(box || {}), width: '5cm' }, style: { borderTop: '0.5pt solid #000000' } };
   else {
     neu = { id, type: 'text', value: kind === 'text' ? quote('Neuer Text') : "''", style: { fontSize: '9pt' } };
     if (box) neu.box = { ...box, width: '5cm', height: '0.5cm' };
   }
-  if (!box && neu.box) delete neu.box.left;
-  if (kind !== 'line') applyFormatTo(neu);
+  if (!preset && !box && neu.box) delete neu.box.left;
+  if (!preset && kind !== 'line') applyFormatTo(neu);
   if (entry && isAbsHolder(entry.holder)) {
     // Unter dem gewählten Element einfügen; mit „Automatisch anordnen“ rückt der Rest nach unten
     commit(() => {
@@ -784,7 +899,10 @@ document.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
   if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
   if (e.key === 'Escape' && (S.fmt || document.querySelector('.rd-menu'))) { closeMenu(); setFormat(null); return; }
+  if (mod && e.key.toLowerCase() === 'v' && !e.shiftKey) { if (pasteClip()) e.preventDefault(); return; }
   if (!S.sel) return;
+  if (mod && e.key.toLowerCase() === 'c' && !e.shiftKey) { if (!String(getSelection() || '').trim() && copySelected()) e.preventDefault(); return; }
+  if (mod && e.key.toLowerCase() === 'x' && !e.shiftKey) { if (copySelected({ cut: true })) e.preventDefault(); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeSelected(); return; }
   if (e.key === 'Escape') { select(null); return; }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -901,7 +1019,7 @@ for (const [id, key] of [['ed-guides', 'guides'], ['ed-auto', 'autoArrange'], ['
   $(id).addEventListener('change', () => {
     prefs[key] = $(id).checked;
     savePrefs();
-    if (key === 'pro') { applyPro(); renderFields(); showProps(); }
+    if (key === 'pro') { applyPro(); renderFields(); showProps(); markPro(); }
   });
 }
 function applyPro() { document.body.classList.toggle('pro', !!prefs.pro); }
@@ -959,6 +1077,9 @@ $('paper').addEventListener('contextmenu', (e) => {
     item('🖌 Format kopieren', () => setFormat(id)),
     item('Format einfügen', () => commit(() => applyFormatTo(S.index.get(id).el), { select: id }), !S.fmt || S.fmt.from === id),
     S.fmt ? item('Format übertragen beenden', () => setFormat(null)) : null,
+    item('Kopieren (Strg+C)', () => { S.sel = id; copySelected(); }),
+    item('Ausschneiden (Strg+X)', () => { S.sel = id; copySelected({ cut: true }); }),
+    item('Einfügen (Strg+V)', () => { S.sel = id; pasteClip(); }, !(readClip() || S.clip)),
     item('Löschen', () => { S.sel = id; removeSelected(); }));
   document.body.append(m);
   const r = m.getBoundingClientRect();
@@ -1592,6 +1713,7 @@ function showProps() {
       area: true, check: exprCheck(true), list: 'dl-paths',
       tip: "Datenfeld wie data.ORDER_NO, Text in Hochkommas 'Text', Funktionen wie concat(a, ' ', b), count(liste), if(bedingung, a, b). Tab „Felder“ fügt Pfade per Klick ein."
     }));
+    if (isFixedText(e)) form.append(translationsEditor(e, change));
     form.append(formatEditor(e, change));
   }
   if (e.type === 'image') {
@@ -1626,6 +1748,39 @@ function showProps() {
     else form.append(input('Linie', (e.style && e.style.borderTop) || '', (v) => change((x) => { x.style = x.style || {}; x.style.borderTop = v.trim() || '0.5pt solid #000000'; }), { placeholder: '0.5pt solid #000000' }));
   }
   box.append(form);
+}
+
+// ---------- Übersetzungen eigener Texte ----------
+function isFixedText(e) {
+  if (e.rule) return false;
+  try { const a = parse(e.value || "''"); return a.k === 'lit' && typeof a.v === 'string'; } catch { return false; }
+}
+function translationsEditor(e, change) {
+  const box = el('div', { class: 'tr-box' });
+  const tr = e.translations || {};
+  const lang = S.lang || (S.job && S.job.langCode) || 'en';
+  box.append(el('div', { class: 'label' }, 'Übersetzungen', el('span', { class: 'info-tip', tabindex: '0' }, el('span', { class: 'tip' }, 'Fester Text in weiteren Sprachen. Im PDF gilt die Sprache des Reports (Gateway-Parameter language); in der Vorschau die Sprache unter „Vorschau-Optionen“. Ohne Übersetzung erscheint der Grundtext.'))));
+  const codes = Object.keys(tr);
+  for (const c of codes) {
+    box.append(el('div', { class: 'tr-row' + (c.toLowerCase() === String(lang).toLowerCase() ? ' on' : '') },
+      el('span', { class: 'pill mono', title: (LANGUAGE_CODES.find(([k]) => k === c) || [])[1] || c }, c),
+      el('input', { type: 'text', value: tr[c], 'aria-label': `Übersetzung ${c}`, onchange: (ev) => change((x) => { x.translations = { ...(x.translations || {}), [c]: ev.target.value }; }) }),
+      el('button', { type: 'button', class: 'tb tb-del', title: `Übersetzung ${c} löschen`, 'aria-label': `Übersetzung ${c} löschen`, onclick: () => change((x) => { delete x.translations[c]; if (!Object.keys(x.translations).length) delete x.translations; }) }, '🗑')));
+  }
+  const host = el('div', { class: 'tr-add' });
+  box.append(host);
+  const items = LANGUAGE_CODES.filter(([k]) => !codes.includes(k)).map(([k, n]) => ({ value: k, label: `${k} – ${n}`, sub: '' }));
+  const cb = createCombobox(host, {
+    placeholder: 'Sprache hinzufügen (Code suchen) …',
+    items,
+    onSelect: (it) => change((x) => { x.translations = { ...(x.translations || {}), [it.value]: (x.translations || {})[it.value] ?? '' }; })
+  });
+  // Eigener Code (z. B. „de-AT“): Enter im Suchfeld
+  cb.input.addEventListener('keydown', (ev) => {
+    const v = cb.input.value.trim();
+    if (ev.key === 'Enter' && LANG_RE.test(v) && !items.some((i) => i.value === v)) { ev.preventDefault(); change((x) => { x.translations = { ...(x.translations || {}), [v]: '' }; }); }
+  });
+  return box;
 }
 
 function boxEditor(e, entry, change) {
@@ -1759,6 +1914,7 @@ function renderFields() {
   for (const f of idx.fields.slice(0, 1500)) dl.append(el('option', { value: bindPath(f.path, scopes), label: `${f.name} · ${f.sample || '–'}` }));
 
   const canDrag = prefs.src === 'design' && !!S.design;
+  const extraPaths = new Set(((S.design && S.design.extraFields) || []).map((x) => `${x.level}.${x.name}`));
   box.append(el('div', { class: 'fhead' },
     el('label', { class: 'check', title: 'Beim Hineinziehen links eine Beschriftung (aus IFS) mit anlegen. Gilt nicht in Tabellenzellen.' }, el('input', { type: 'checkbox', checked: !!prefs.withLabel, onchange: (ev) => { prefs.withLabel = ev.target.checked; savePrefs(); } }), el('span', {}, 'Mit Beschriftung einfügen')),
     S.picked && S.picked.size ? el('button', { type: 'button', class: 'secondary mini', onclick: () => { S.picked.clear(); renderFields(); } }, `${S.picked.size} gewählt · aufheben`) : null),
@@ -1787,7 +1943,7 @@ function renderFields() {
       if (++shown > 600) break;
       const expr = bindPath(f.path, scopes);
       det.append(el('div', {
-        class: 'fieldrow' + (f.list ? ' list' : '') + (bindable ? ' bindable' : '') + (S.picked && S.picked.has(f.path) ? ' picked' : ''),
+        class: 'fieldrow' + (f.list ? ' list' : '') + (bindable ? ' bindable' : '') + (S.picked && S.picked.has(f.path) ? ' picked' : '') + (extraPaths.has(f.path) ? ' extra' : ''),
         title: f.key + (f.sample ? `\nBeispiel: ${f.sample}` : '') + (canDrag ? '\nIns Layout ziehen' : '') + (bindable ? '\nKlick: in das gewählte Element' : ''),
         draggable: canDrag,
         ondragstart: (ev) => {
@@ -1819,6 +1975,99 @@ function renderFields() {
   if (!shown) box.append(el('div', { class: 'small muted' }, 'Kein Feld gefunden.'));
 }
 $('fields-filter').addEventListener('input', renderFields);
+
+// ---------- Zusatzfelder (Daten, die IFS nicht liefert) ----------
+const X = { levels: [], edit: null, combo: null, keys: new Set() };
+function extraLevels() {
+  const lv = S.shape ? levelsOf(S.shape) : levelsOfJson(S.dataJson);
+  return lv;
+}
+function renderExtraList() {
+  const box = $('extra-list');
+  box.innerHTML = '';
+  const list = (S.design && S.design.extraFields) || [];
+  if (!list.length) { box.append(el('div', { class: 'small muted' }, 'Noch keine Zusatzfelder.')); return; }
+  list.forEach((x, i) => box.append(el('div', { class: 'x-item' + (X.edit === i ? ' on' : '') },
+    el('div', { class: 'grow' },
+      el('div', {}, el('b', {}, x.name), ' · ', levelLabel(x.level)),
+      el('div', { class: 'small muted' }, `Schlüssel: ${(x.keys || []).join(', ') || '–'} · Platzhalter: ${x.placeholder || '(leer)'}`)),
+    el('button', { type: 'button', class: 'secondary mini', onclick: () => editExtra(i) }, 'Bearbeiten'),
+    el('button', { type: 'button', class: 'tb tb-del', title: 'Zusatzfeld löschen', 'aria-label': 'Zusatzfeld löschen', onclick: () => {
+      commit((d) => { d.extraFields.splice(i, 1); if (!d.extraFields.length) delete d.extraFields; });
+      X.edit = null;
+      renderExtraList();
+      editExtra(null);
+    } }, '🗑'))));
+}
+function renderKeys() {
+  const lv = X.levels.find((l) => l.path === (X.combo.value || {}).value);
+  const box = $('x-keys');
+  box.innerHTML = '';
+  if (!lv) { box.append(el('span', { class: 'small muted' }, 'Erst eine Ebene wählen.')); return; }
+  const q = $('x-keys-filter').value.trim().toLowerCase();
+  const fields = lv.fields.filter((f) => !q || f.toLowerCase().includes(q) || X.keys.has(f));
+  if (!fields.length) box.append(el('span', { class: 'small muted' }, 'Kein Feld gefunden.'));
+  for (const f of fields) box.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: X.keys.has(f), onchange: (ev) => { if (ev.target.checked) X.keys.add(f); else X.keys.delete(f); } }), el('span', {}, f)));
+}
+function setLevel(path, keys) {
+  const lv = X.levels.find((l) => l.path === path);
+  X.combo.setValue(lv ? { value: lv.path, label: levelLabel(lv.path) } : null);
+  X.keys = new Set(keys || (lv && lv.path !== 'data' ? suggestKeys(lv.fields) : []));
+  $('x-keys-filter').value = '';
+  renderKeys();
+}
+function editExtra(i) {
+  X.edit = i;
+  const x = i === null ? null : S.design.extraFields[i];
+  $('x-title').textContent = x ? `Zusatzfeld ${x.name} bearbeiten` : 'Neues Zusatzfeld';
+  $('x-name').value = x ? x.name : '';
+  $('x-ph').value = x ? x.placeholder || '' : '';
+  $('x-msg').innerHTML = '';
+  // Vorschlag: Ebene des gewählten Elements (Tabellenzeile) oder Kopf
+  let lvPath = x ? x.level : 'data';
+  if (!x && S.sel && S.newR) {
+    const scopes = (S.newR.registry.get(S.sel) || {}).scopes || [];
+    const top = scopes[scopes.length - 1];
+    if (top && top.path) lvPath = top.path.endsWith('[]') ? top.path : top.path + '[]';
+  }
+  setLevel(lvPath, x ? x.keys : null);
+  renderExtraList();
+}
+function openExtra() {
+  if (!S.design) return msg('warn', 'Zusatzfelder gibt es nur im Design.');
+  X.levels = extraLevels();
+  if (!X.combo) {
+    X.combo = createCombobox($('x-level'), { placeholder: 'Ebene suchen …', items: [], onSelect: (it) => setLevel(it.value, null) });
+  }
+  X.combo.setItems(X.levels.map((l) => ({ value: l.path, label: levelLabel(l.path), sub: `${l.fields.length} Felder` })));
+  editExtra(null);
+  $('extra-dlg').showModal();
+  $('x-name').focus();
+}
+$('extra-open').addEventListener('click', openExtra);
+$('x-keys-filter').addEventListener('input', renderKeys);
+$('x-new').addEventListener('click', () => editExtra(null));
+$('x-save').addEventListener('click', () => {
+  const lv = X.combo.value;
+  const x = { name: $('x-name').value.trim(), level: lv ? lv.value : '', keys: [...X.keys], placeholder: $('x-ph').value };
+  if (!x.level) { $('x-msg').innerHTML = '<div class="msg error small">Ebene wählen.</div>'; return; }
+  const lvl = X.levels.find((l) => l.path === x.level);
+  if (lvl) x.keys = lvl.fields.filter((f) => X.keys.has(f)); // Reihenfolge wie im XML
+  const others = ((S.design.extraFields) || []).filter((_, i) => i !== X.edit);
+  const err = checkExtra(x, { shape: S.shape, others });
+  if (err) { $('x-msg').innerHTML = ''; $('x-msg').append(el('div', { class: 'msg error small' }, err)); return; }
+  if (!x.placeholder) delete x.placeholder;
+  const at = X.edit;
+  commit((d) => {
+    d.extraFields = d.extraFields || [];
+    if (at === null) d.extraFields.push(x);
+    else d.extraFields[at] = x;
+  });
+  $('x-msg').innerHTML = '';
+  $('x-msg').append(el('div', { class: 'msg ok small' }, `${x.name} übernommen. Steht in der Feldliste unter ${levelLabel(x.level)} und lässt sich wie jedes Feld ziehen oder binden.`));
+  X.edit = S.design.extraFields.findIndex((y) => y.name === x.name && y.level === x.level);
+  renderExtraList();
+});
 
 // ---------- Daten-Tab ----------
 function showData() {
@@ -1966,7 +2215,7 @@ async function buildExport() {
     const blob = /^image\//.test(got.blob.type) || !mime ? got.blob : new Blob([got.blob], { type: mime });
     images.set(name.toLowerCase(), await blobToDataUrl(blob));
   }
-  const r = exportConnect(S.design, S.dataJson, { locale: prefs.locale || 'en-US', pageType: prefs.page, images, title: S.job.reportTitle || S.job.reportId });
+  const r = exportConnect(S.design, S.dataJson, { locale: prefs.locale || 'en-US', lang: S.lang || (S.job && S.job.langCode) || 'en', pageType: prefs.page, images, title: S.job.reportTitle || S.job.reportId });
   r.flow = flowScriptCall(r, { fileName: `${S.job.reportId}.pdf` });
   r.full = withInlineCss(r.html, r.css);
   return r;
@@ -2037,14 +2286,420 @@ $('hx-download').addEventListener('click', async () => {
   download(`${S.job.reportId}.css`, r.css, 'text/css');
 });
 
+// ---------- Mit echten Daten füllen ----------
+// Bestellen (Parameter aus dem $metadata der Report-Projection) oder vorhandenen ResultKey laden.
+// Gedruckt wird nur auf NO_PRINTOUT, und nie mit einem externen Layout (siehe printLayoutFor).
+const F = { mode: 'order', meta: null, projection: null, metaFor: null, running: false };
+document.querySelectorAll('[data-fill]').forEach((b) => b.addEventListener('click', () => setFillMode(b.dataset.fill)));
+function setFillMode(m) {
+  F.mode = m;
+  document.querySelectorAll('[data-fill]').forEach((b) => b.classList.toggle('on', b.dataset.fill === m));
+  document.querySelectorAll('[data-fill-body]').forEach((b) => (b.hidden = b.dataset.fillBody !== m));
+  $('run-order').hidden = m !== 'order';
+  $('run-archive').hidden = m !== 'rk';
+  fillMsg();
+}
+function fillMsg(kind, text) {
+  const box = $('run-msg');
+  box.innerHTML = '';
+  if (text) box.appendChild(el('div', { class: 'msg ' + kind }, text));
+}
+$('fill-real').addEventListener('click', openFill);
+$('fill-cancel').addEventListener('click', () => !F.running && $('fill-dlg').close());
+$('fill-dlg').addEventListener('cancel', (e) => F.running && e.preventDefault());
+
+async function openFill() {
+  if (!S.job || !S.job.baseUrl) return;
+  $('run-steps').innerHTML = '';
+  fillMsg();
+  const pl = printLayoutFor(S.job);
+  $('opt-pdf').disabled = !pl;
+  if (!pl) $('opt-pdf').checked = false;
+  $('fill-print-layout').textContent = pl
+    ? `Druck mit Layout ${pl}${pl !== S.job.layoutName ? ' (Vorlage; das gewählte Layout selbst wird nicht gedruckt)' : ''}.`
+    : 'Kein .rdl-Layout zum Drucken: es gibt nur das Daten-XML, ohne Beschriftungen und ohne IFS-PDF.';
+  if (S.job.resultKey) $('opt-rk').value = S.job.resultKey;
+  setFillMode(F.mode);
+  $('fill-dlg').showModal();
+  if (F.metaFor !== S.job.baseUrl + '|' + S.job.reportId) await loadParams();
+}
+
+async function loadParams(projectionOverride) {
+  const box = $('params-box');
+  box.innerHTML = '<div class="small muted"><span class="spinner"></span> Parameter werden gelesen …</div>';
+  const projection = (projectionOverride || reportIdToProjection(S.job.reportId)).replace(/\.svc$/i, '');
+  $('p-projection').value = projection;
+  F.projection = projection;
+  F.metaFor = S.job.baseUrl + '|' + S.job.reportId;
+  try {
+    F.meta = await apiFor(S.job).getOrderMetadata(projection);
+    renderParams(F.meta.params);
+  } catch (e) {
+    F.meta = null;
+    box.innerHTML = '';
+    fillMsg('error', `${e.message} – Bestellen geht so nicht; „Vorhandener ResultKey“ schon.`);
+  }
+}
+$('p-reload').addEventListener('click', () => S.job && loadParams($('p-projection').value.trim()));
+
+function renderParams(params) {
+  const box = $('params-box');
+  box.innerHTML = '';
+  $('fill-req-hint').hidden = !params.some((p) => !p.nullable);
+  if (!params.length) {
+    box.appendChild(el('div', { class: 'small muted' }, 'Dieser Report hat keine Parameter.'));
+    return;
+  }
+  // Pflichtfelder zuerst
+  for (const p of [...params].sort((a, b) => Number(a.nullable) - Number(b.nullable))) {
+    const lab = el('label', { htmlFor: 'param-' + p.name }, p.label);
+    if (!p.nullable) lab.append(el('span', { class: 'req', title: 'Pflichtfeld' }, '*'));
+    lab.append(' ', el('code', { class: 'muted', style: 'font-weight:400' }, p.name));
+    let input;
+    if (p.enumMembers) {
+      input = el('select', {}, el('option', { value: '' }, ''), ...p.enumMembers.map((m) => el('option', { value: m }, m)));
+    } else {
+      input = el('input', { type: /Edm\.(Decimal|Int|Double)/.test(p.type) ? 'number' : /Edm\.Date$/.test(p.type) ? 'date' : 'text' });
+      if (p.maxLength) input.maxLength = p.maxLength;
+    }
+    input.id = 'param-' + p.name;
+    input.dataset.param = p.name;
+    if (!p.nullable) input.dataset.required = '1';
+    input.addEventListener('input', () => input.closest('.field').classList.remove('missing'));
+    box.appendChild(el('div', { class: 'field' }, lab, input));
+  }
+  restoreParamValues();
+}
+function paramValues() {
+  const v = {};
+  for (const x of document.querySelectorAll('[data-param]')) if (x.value !== '') v[x.dataset.param] = x.value;
+  return v;
+}
+const paramKey = () => 'rd.params.' + S.job.reportId;
+async function rememberParamValues() {
+  await chrome.storage.local.set({ [paramKey()]: paramValues() });
+}
+async function restoreParamValues() {
+  const k = paramKey();
+  const { [k]: v = {} } = await chrome.storage.local.get(k);
+  for (const x of document.querySelectorAll('[data-param]')) if (v[x.dataset.param] !== undefined) x.value = v[x.dataset.param];
+}
+
+$('rk-latest').addEventListener('click', async () => {
+  try {
+    const a = await apiFor(S.job).latestArchiveForReport(S.job.reportId);
+    if (!a) return fillMsg('warn', 'Kein Archiv-Eintrag für diesen Report.');
+    $('opt-rk').value = a.ResultKey;
+    fillMsg();
+  } catch (e) {
+    fillMsg('error', e.message);
+  }
+});
+
+function stepper() {
+  const ul = $('run-steps');
+  ul.innerHTML = '';
+  let cur = null;
+  return {
+    step(text) {
+      if (cur) cur.className = 'done';
+      cur = el('li', { class: 'run' }, text);
+      ul.appendChild(cur);
+    },
+    finish(ok) {
+      if (cur) cur.className = ok ? 'done' : 'fail';
+      cur = null;
+    }
+  };
+}
+function setFillRunning(on) {
+  F.running = on;
+  for (const id of ['run-order', 'run-archive', 'fill-cancel', 'rk-latest', 'p-reload']) $(id).disabled = on;
+  document.querySelectorAll('[data-fill]').forEach((b) => (b.disabled = on));
+}
+
+async function fillFromResult(resultKey, s) {
+  const api = apiFor(S.job);
+  const data = await fetchReportData(api, {
+    resultKey,
+    printLayout: printLayoutFor(S.job),
+    langCode: S.job.langCode || 'en',
+    numberFormatting: prefs.locale || S.job.numberFormatting || 'en-US',
+    withPdf: $('opt-pdf').checked,
+    onStep: (t) => s.step(t)
+  });
+  s.step('Vorschau füllen');
+  const job = { ...S.job, ...data, printJobId: data.printJobId || null, numberFormatting: prefs.locale || S.job.numberFormatting || 'en-US', createdAt: new Date().toISOString() };
+  s.finish(true);
+  if (prefs.data === 'sample') {
+    prefs.data = 'ifs';
+    savePrefs();
+    document.querySelectorAll('[data-data]').forEach((b) => b.classList.toggle('on', b.dataset.data === 'ifs'));
+    syncOptDot();
+  }
+  F.running = false;
+  $('fill-dlg').close();
+  await saveJob(job); // der Designer lädt sich über onJobChange neu
+}
+
+$('run-order').addEventListener('click', async () => {
+  if (!F.meta) return fillMsg('error', 'Parameter konnten nicht gelesen werden; Bestellen ist so nicht möglich.');
+  const missing = Array.from(document.querySelectorAll('[data-param][data-required]')).filter((x) => x.value === '');
+  missing.forEach((x) => x.closest('.field').classList.add('missing'));
+  if (missing.length) return fillMsg('error', 'Bitte die Pflichtfelder ausfüllen: ' + missing.map((x) => x.dataset.param).join(', '));
+  const s = stepper();
+  setFillRunning(true);
+  fillMsg();
+  try {
+    await rememberParamValues();
+    const inst = (await store.listInstances()).find((i) => i.baseUrl === S.job.baseUrl) || {};
+    const api = apiFor(S.job);
+    const { resultKey } = await api.orderReport({
+      projection: F.projection,
+      meta: F.meta,
+      reportId: S.job.reportId,
+      company: inst.company,
+      langCode: S.job.langCode || 'en',
+      values: paramValues(),
+      onStep: (t) => s.step(t)
+    });
+    s.step(`Auf Archiv-Eintrag ${resultKey} warten`);
+    await api.waitForArchive(resultKey);
+    $('opt-rk').value = resultKey;
+    await fillFromResult(resultKey, s);
+  } catch (e) {
+    s.finish(false);
+    fillMsg('error', e.message);
+  } finally {
+    setFillRunning(false);
+  }
+});
+
+$('run-archive').addEventListener('click', async () => {
+  const rk = Number($('opt-rk').value);
+  if (!rk) return fillMsg('error', 'Bitte einen ResultKey eingeben.');
+  const s = stepper();
+  setFillRunning(true);
+  fillMsg();
+  try {
+    s.step(`Archiv-Eintrag ${rk} prüfen`);
+    await apiFor(S.job).waitForArchive(rk);
+    await fillFromResult(rk, s);
+  } catch (e) {
+    s.finish(false);
+    fillMsg('error', e.message);
+  } finally {
+    setFillRunning(false);
+  }
+});
+
+// ---------- Novacura Flow: veröffentlichen, als externes Layout kopieren, aus Flow laden ----------
+// Anmeldung und Package kommen von der Flow-Seite (Karte 1): Token in chrome.storage.session, Package in rd.flowPrefs.
+const FLOW_TOKEN_KEY = 'rd.flowToken';
+const FLOW_PREFS_KEY = 'rd.flowPrefs';
+const flowPrefs = async () => (await chrome.storage.local.get(FLOW_PREFS_KEY))[FLOW_PREFS_KEY] || {};
+const saveFlowPrefs = async (p) => chrome.storage.local.set({ [FLOW_PREFS_KEY]: { ...(await flowPrefs()), ...p } });
+const flowClient = createFlowClient({
+  getToken: async () => {
+    const { [FLOW_TOKEN_KEY]: t } = await chrome.storage.session.get(FLOW_TOKEN_KEY);
+    return t && t.token && Date.now() < t.expiresAt ? t.token : null;
+  },
+  onWrite: (m, p) => console.info('[RD] Flow', m, p)
+});
+const FL = { mode: 'pub', orgId: null, packageId: null, fromList: [] };
+
+function flMsg(boxId, kind, text) {
+  const box = $(boxId);
+  box.innerHTML = '';
+  if (text) box.appendChild(el('div', { class: 'msg ' + kind }, text));
+}
+async function flBusy(btn, fn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label + ' …';
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+document.querySelectorAll('[data-fl]').forEach((b) => b.addEventListener('click', () => setFlowMode(b.dataset.fl)));
+function setFlowMode(m) {
+  FL.mode = m;
+  document.querySelectorAll('[data-fl]').forEach((b) => b.classList.toggle('on', b.dataset.fl === m));
+  document.querySelectorAll('[data-fl-body]').forEach((b) => (b.hidden = b.dataset.flBody !== m));
+}
+
+/** Prüft Flow-Token und Package; zeigt den Stand oben im Dialog. */
+async function flowReady() {
+  const box = $('flow-conn');
+  box.innerHTML = '';
+  const flowPage = el('a', { href: chrome.runtime.getURL('src/flow/flow.html'), target: '_blank' }, 'Flow-Seite');
+  const { [FLOW_TOKEN_KEY]: t } = await chrome.storage.session.get(FLOW_TOKEN_KEY);
+  const p = await flowPrefs();
+  FL.orgId = p.orgId || (t && t.orgId) || null;
+  FL.packageId = p.packageId || null;
+  if (!t || !t.token || Date.now() >= t.expiresAt) {
+    box.append(el('div', { class: 'msg warn' }, 'Nicht mit Flow verbunden. Auf der ', flowPage, ' verbinden (Karte 1) und ein Package wählen, dann hier erneut öffnen.'));
+    return false;
+  }
+  if (!FL.orgId || !FL.packageId) {
+    box.append(el('div', { class: 'msg warn' }, 'Kein Package gewählt. Auf der ', flowPage, ' ein Package wählen.'));
+    return false;
+  }
+  box.append('Package: ');
+  const name = el('b', {}, '…');
+  box.append(name, ' (ändern auf der ', flowPage, ')');
+  flowClient.packages(FL.orgId).then((list) => { const x = list.find((k) => k.id === FL.packageId); name.textContent = x ? x.name : FL.packageId; }).catch(() => { name.textContent = FL.packageId; });
+  return true;
+}
+const needFlow = () => {
+  if (!FL.orgId || !FL.packageId) throw new Error('Erst auf der Flow-Seite mit Flow verbinden und ein Package wählen.');
+};
+
+$('flow-open').addEventListener('click', async () => {
+  if (!S.job) return;
+  for (const id of ['pub-msg', 'pub-copy-msg', 'pub-from-msg']) flMsg(id);
+  $('pub-pre').hidden = true;
+  const p = await flowPrefs();
+  const job = S.job;
+  $('pub-layout').value = (p.gatewayLayouts || {})[job.reportId] ?? (job.layoutExternal ? job.layoutName : '');
+  const pg = (p.paging || {})[job.reportId] || { mode: 'flow' };
+  $('pub-paging').value = pg.mode === 'off' ? 'off' : 'flow';
+  $('pub-rows1').value = pg.first || '';
+  $('pub-rows2').value = pg.next || '';
+  if (!$('pub-copy-name').dataset.for || $('pub-copy-name').dataset.for !== job.reportId) {
+    $('pub-copy-name').value = String(job.sourceLayout || job.layoutName || job.reportId).replace(/\.[^.]+$/, '') + 'Flow.irg';
+    $('pub-copy-name').dataset.for = job.reportId;
+  }
+  setFlowMode(FL.mode);
+  $('flow-dlg').showModal();
+  await flowReady();
+});
+
+function pagingFromForm() {
+  return { mode: $('pub-paging').value, first: Number($('pub-rows1').value) || null, next: Number($('pub-rows2').value) || null };
+}
+/** Eintrag für RdReports aus dem Design, das gerade im Designer offen ist. */
+async function currentFlowEntry(layoutName = $('pub-layout').value.trim()) {
+  if (!S.design) throw new Error('Kein Design offen.');
+  if (!S.shape) throw new Error('Schema (.xsd) des Reports fehlt; ohne Schema lässt sich kein FlowScript erzeugen.');
+  const paging = pagingFromForm();
+  const p = await flowPrefs();
+  await saveFlowPrefs({ gatewayLayouts: { ...(p.gatewayLayouts || {}), [S.job.reportId]: layoutName }, paging: { ...(p.paging || {}), [S.job.reportId]: paging } });
+  return { reportId: S.job.reportId, layoutName, paging, name: `Designer ${S.job.layoutName || ''}`.trim(), design: JSON.parse(JSON.stringify(S.design)), shape: S.shape, savedAt: new Date().toISOString() };
+}
+
+$('pub-code').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-msg');
+  try {
+    const built = await buildReportsCode({ entry: await currentFlowEntry() });
+    $('pub-pre').hidden = false;
+    $('pub-pre').textContent = built.code.replace(/\/\*rd:[^*]*\*\//g, '/*rd:…*/');
+    flMsg('pub-msg', built.warnings.length ? 'warn' : 'ok', `${Math.round(built.code.length / 1024)} KB FlowScript erzeugt. ${built.paging}` + (built.warnings.length ? ' Hinweise: ' + built.warnings.join(' · ') : ''));
+  } catch (err) {
+    flMsg('pub-msg', 'error', err.message);
+  }
+}));
+
+$('pub-go').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-msg');
+  try {
+    needFlow();
+    const r = await publishReport({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId, entry: await currentFlowEntry() });
+    flMsg('pub-msg', 'ok', `Modul RdReports ${r.created ? 'angelegt' : 'aktualisiert'} und committet. ${r.paging} Enthaltene Reports: ${r.reports.join(', ')}.` + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+  } catch (err) {
+    flMsg('pub-msg', 'error', err.message);
+  }
+}));
+
+// Als externes Layout kopieren: neues leeres IFS-Layout (ExternalReport), Design übernehmen, sofort veröffentlichen
+$('pub-copy').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-copy-msg');
+  const job = S.job;
+  const name = $('pub-copy-name').value.trim();
+  let created = null;
+  try {
+    needFlow();
+    if (!name) throw new Error('Namen für das neue Layout eingeben, z. B. „…Flow.irg“.');
+    if (!S.design) throw new Error('Kein Design offen.');
+    const design = JSON.parse(JSON.stringify(S.design));
+    const api = apiFor(job);
+    created = await api.createExternalLayout({ reportId: job.reportId, layoutName: name, layoutTitle: $('pub-copy-title').value.trim(), onStep: (t) => flMsg('pub-copy-msg', 'info', t + ' …') });
+    const layoutName = created.LayoutName;
+    await dstore.setWork(job.reportId, layoutName, design);
+    const taken = new Set((await dstore.list(job.reportId)).map((d) => d.name));
+    let dname = `Extern: ${layoutName}`;
+    for (let i = 2; taken.has(dname); i++) dname = `Extern: ${layoutName} (${i})`;
+    await dstore.save(job.reportId, dname, design);
+    flMsg('pub-copy-msg', 'info', 'In Flow veröffentlichen …');
+    const entry = { ...(await currentFlowEntry(layoutName)), name: dname, design };
+    const r = await publishReport({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId, entry });
+    $('pub-layout').value = layoutName;
+    flMsg('pub-copy-msg', 'ok', `Layout „${layoutName}“ in IFS angelegt (External Reports Gateway, leer), Design als „${dname}“ gespeichert und in Flow veröffentlicht (RdReports ${r.created ? 'angelegt' : 'aktualisiert'}). Der Designer arbeitet jetzt am neuen Layout.` + (/\.irg$/i.test(layoutName) ? '' : ' Hinweis: Laut IFS-Doku sollen externe Layouts auf .irg enden.') + (r.warnings.length ? ' Hinweise: ' + r.warnings.join(' · ') : ''));
+    // Weiter am neuen Layout arbeiten; Vorlage bleibt das .rdl (gedruckt wird nie das externe Layout)
+    await saveJob({ ...job, layoutName, layoutTitle: created.LayoutTitle || null, layoutType: created.LayoutType || 'ExternalReport', layoutExternal: true, sourceLayout: job.sourceLayout || (/\.rdl$/i.test(job.layoutName || '') && !job.layoutExternal ? job.layoutName : null) });
+  } catch (err) {
+    flMsg('pub-copy-msg', 'error', (created ? `Layout „${created.LayoutName}“ ist in IFS angelegt, aber: ` : '') + err.message + (created ? ' Unter „Veröffentlichen“ (Gateway-Layout = neuer Name) erneut versuchen.' : ''));
+  }
+}));
+
+// Aus Flow laden: veröffentlichte Designs zurückholen
+const entryLabel = (x) => `${x.reportId} – ${x.layoutName || 'alle externen Layouts'}${x.savedAt ? ' (' + new Date(x.savedAt).toLocaleString('de-DE') + ')' : ''}`;
+$('pub-from-list').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-from-msg');
+  try {
+    needFlow();
+    FL.fromList = await listFlowDesigns({ flow: flowClient, orgId: FL.orgId, packageId: FL.packageId });
+    const mine = FL.fromList.filter((x) => x.reportId === S.job.reportId);
+    const others = FL.fromList.filter((x) => !mine.includes(x));
+    const sel = $('pub-from');
+    sel.innerHTML = '';
+    for (const x of [...mine, ...others]) sel.append(new Option(entryLabel(x), String(FL.fromList.indexOf(x))));
+    if (!sel.options.length) sel.append(new Option('– keine Designs im Modul RdReports –', ''));
+    flMsg('pub-from-msg', FL.fromList.length ? 'ok' : 'info', FL.fromList.length ? `${FL.fromList.length} veröffentlichte(s) Design(s) gefunden.` : 'Im gewählten Package gibt es noch keine veröffentlichten Designs.');
+  } catch (err) {
+    flMsg('pub-from-msg', 'error', err.message);
+  }
+}));
+$('pub-from-load').addEventListener('click', (e) => flBusy(e.currentTarget, async () => {
+  flMsg('pub-from-msg');
+  try {
+    const entry = FL.fromList[Number($('pub-from').value)];
+    if (!entry || $('pub-from').value === '') throw new Error('Erst „Liste aus Flow holen“ und ein Design wählen.');
+    const taken = new Set((await dstore.list(entry.reportId)).map((d) => d.name));
+    const base = `Flow: ${entry.layoutName || entry.reportId} (${new Date(entry.savedAt || Date.now()).toLocaleDateString('de-DE')})`;
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
+    await dstore.save(entry.reportId, name, entry.design);
+    const p = await flowPrefs();
+    if (entry.layoutName) await saveFlowPrefs({ gatewayLayouts: { ...(p.gatewayLayouts || {}), [entry.reportId]: entry.layoutName } });
+    if (entry.paging) await saveFlowPrefs({ paging: { ...((await flowPrefs()).paging || {}), [entry.reportId]: entry.paging } });
+    if (entry.reportId === S.job.reportId) {
+      commit(() => JSON.parse(JSON.stringify(entry.design)), { select: null });
+      flMsg('pub-from-msg', 'ok', `In den Editor geladen und als „${name}“ gespeichert. Rückgängig mit Strg+Z.`);
+    } else {
+      flMsg('pub-from-msg', 'ok', `Als „${name}“ gespeichert. Es gehört zu ${entry.reportId}: dort im Side Panel den Report wählen und unter „Design“ öffnen.`);
+    }
+    if (tabShown('design')) refreshDesignTab();
+  } catch (err) {
+    flMsg('pub-from-msg', 'error', err.message);
+  }
+}));
+
 // ---------- Start ----------
+syncOptDot();
 listenForFocus();
 onJobChange((job) => loadAll(job));
 updateEditBar();
 loadJob().then((job) => {
   if (!job) {
-    msg('info', 'Noch kein Report gewählt. Im Side Panel verbinden, Report und Layout wählen und Daten holen.');
+    msg('info', 'Noch kein Report gewählt. Im Side Panel Umgebung, Report und Layout wählen und „Designer öffnen“.');
     return;
   }
   return loadAll(job);
 }).catch((e) => msg('error', e.message));
+
+// Für Tests und Fehlersuche (nur lesend gedacht)
+globalThis.__rd = { S };
